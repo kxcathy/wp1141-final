@@ -2,13 +2,19 @@ const statusEl = document.getElementById('status');
 const listEl = document.getElementById('tabList');
 const captureButton = document.getElementById('captureButton');
 
-function renderTabs(tabs = []) {
-  listEl.innerHTML = '';
+let allLists = [];
+let currentListId = null;
+const collapsedLists = new Set(); // Track which lists are collapsed
+
+function renderTabsForList(tabs = [], listId, isCurrentList = false) {
+  const tabsContainer = document.createElement('ul');
+  tabsContainer.className = 'tabs-container';
+  
   if (!tabs.length) {
     const empty = document.createElement('li');
-    empty.textContent = '目前沒有已整理的分頁。';
-    listEl.appendChild(empty);
-    return;
+    empty.textContent = '目前沒有分頁。';
+    tabsContainer.appendChild(empty);
+    return tabsContainer;
   }
 
   tabs.forEach((tab, index) => {
@@ -49,6 +55,10 @@ function renderTabs(tabs = []) {
       }
     });
     
+    urlContainer.appendChild(url);
+    urlContainer.appendChild(copyButton);
+    
+    // Add delete button for all lists
     const deleteButton = document.createElement('button');
     deleteButton.className = 'delete-button';
     deleteButton.setAttribute('aria-label', '刪除分頁');
@@ -60,11 +70,11 @@ function renderTabs(tabs = []) {
       try {
         const response = await chrome.runtime.sendMessage({ 
           type: 'delete-tab', 
-          url: tab.url 
+          url: tab.url,
+          listId: listId
         });
         if (response?.status === 'ok') {
-          // Re-fetch and re-render the updated list
-          await fetchTabs();
+          await fetchAllLists();
           statusEl.textContent = '已刪除分頁';
         } else {
           statusEl.textContent = '刪除失敗';
@@ -75,26 +85,142 @@ function renderTabs(tabs = []) {
       }
     });
     
-    urlContainer.appendChild(url);
-    urlContainer.appendChild(copyButton);
     urlContainer.appendChild(deleteButton);
     
     item.appendChild(title);
     item.appendChild(urlContainer);
-    listEl.appendChild(item);
+    tabsContainer.appendChild(item);
+  });
+  
+  return tabsContainer;
+}
+
+function createEditableListName(listId, currentName, isCurrentList) {
+  const nameContainer = document.createElement('div');
+  nameContainer.className = 'list-name-container';
+  
+  // Collapse/expand toggle button
+  const toggleButton = document.createElement('button');
+  toggleButton.className = 'collapse-button';
+  toggleButton.setAttribute('aria-label', '收合/展開清單');
+  const isCollapsed = collapsedLists.has(listId);
+  toggleButton.textContent = isCollapsed ? '▶' : '▼';
+  toggleButton.title = isCollapsed ? '展開清單' : '收合清單';
+  
+  toggleButton.addEventListener('click', (e) => {
+    e.stopPropagation();
+    // Find the tabs container for this list
+    const listSection = toggleButton.closest('.list-section');
+    const tabsContainer = listSection?.querySelector('.tabs-container');
+    
+    if (collapsedLists.has(listId)) {
+      collapsedLists.delete(listId);
+      toggleButton.textContent = '▼';
+      toggleButton.title = '收合清單';
+      if (tabsContainer) tabsContainer.style.display = '';
+    } else {
+      collapsedLists.add(listId);
+      toggleButton.textContent = '▶';
+      toggleButton.title = '展開清單';
+      if (tabsContainer) tabsContainer.style.display = 'none';
+    }
+  });
+  
+  const nameDisplay = document.createElement('h3');
+  nameDisplay.className = 'list-name';
+  nameDisplay.textContent = currentName;
+  nameDisplay.contentEditable = false;
+  
+  // Make all list names editable (not just current list)
+  nameDisplay.addEventListener('click', () => {
+    nameDisplay.contentEditable = true;
+    nameDisplay.focus();
+    const range = document.createRange();
+    range.selectNodeContents(nameDisplay);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  });
+  
+  nameDisplay.addEventListener('blur', async () => {
+    nameDisplay.contentEditable = false;
+    const newName = nameDisplay.textContent.trim();
+    if (newName && newName !== currentName) {
+      try {
+        const response = await chrome.runtime.sendMessage({
+          type: 'update-list-name',
+          listId: listId,
+          newName: newName
+        });
+        if (response?.status === 'ok') {
+          await fetchAllLists();
+          statusEl.textContent = '已更新清單名稱';
+        }
+      } catch (error) {
+        console.error('更新名稱失敗:', error);
+        nameDisplay.textContent = currentName; // Revert on error
+      }
+    } else {
+      nameDisplay.textContent = currentName; // Revert if empty
+    }
+  });
+  
+  nameDisplay.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      nameDisplay.blur();
+    } else if (e.key === 'Escape') {
+      nameDisplay.textContent = currentName;
+      nameDisplay.blur();
+    }
+  });
+  
+  nameContainer.appendChild(toggleButton);
+  nameContainer.appendChild(nameDisplay);
+  return nameContainer;
+}
+
+function renderAllLists() {
+  listEl.innerHTML = '';
+  
+  if (allLists.length === 0) {
+    const empty = document.createElement('li');
+    empty.textContent = '目前沒有已整理的分頁。點擊「建立新清單」開始。';
+    listEl.appendChild(empty);
+    return;
+  }
+  
+  allLists.forEach((list, index) => {
+    const isCurrentList = list.id === currentListId;
+    const listSection = document.createElement('li');
+    listSection.className = `list-section ${isCurrentList ? 'current-list' : 'previous-list'}`;
+    
+    const nameContainer = createEditableListName(list.id, list.name, isCurrentList);
+    listSection.appendChild(nameContainer);
+    
+    const tabsContainer = renderTabsForList(list.tabs, list.id, isCurrentList);
+    const isCollapsed = collapsedLists.has(list.id);
+    if (isCollapsed) {
+      tabsContainer.style.display = 'none';
+    }
+    listSection.appendChild(tabsContainer);
+    
+    listEl.appendChild(listSection);
   });
 }
 
-async function requestTabsCapture() {
+async function createNewList() {
   captureButton.disabled = true;
-  statusEl.textContent = '整理中…';
+  statusEl.textContent = '建立中…';
   try {
-    const response = await chrome.runtime.sendMessage({ type: 'capture-tabs' });
+    const response = await chrome.runtime.sendMessage({ type: 'create-new-list' });
     if (response?.status === 'ok') {
-      renderTabs(response.tabs);
-      statusEl.textContent = `已整理 ${response.tabs.length} 個分頁`;
+      allLists = response.allLists;
+      currentListId = response.list.id;
+      renderAllLists();
+      statusEl.textContent = `已建立新清單：${response.list.name}`;
     } else {
-      statusEl.textContent = '整理失敗';
+      statusEl.textContent = '建立失敗';
     }
   } catch (error) {
     console.error(error);
@@ -104,20 +230,24 @@ async function requestTabsCapture() {
   }
 }
 
-async function fetchTabs() {
+async function fetchAllLists() {
   try {
-    const response = await chrome.runtime.sendMessage({ type: 'get-captured-tabs' });
+    const response = await chrome.runtime.sendMessage({ type: 'get-all-lists' });
     if (response?.status === 'ok') {
-      renderTabs(response.tabs);
-      statusEl.textContent = response.tabs.length ? '已載入最近整理結果' : '';
+      allLists = response.lists;
+      currentListId = response.currentListId;
+      renderAllLists();
+      if (allLists.length > 0) {
+        statusEl.textContent = '';
+      }
     }
   } catch (error) {
     console.error(error);
   }
 }
 
-captureButton?.addEventListener('click', requestTabsCapture);
+captureButton?.addEventListener('click', createNewList);
 
 document.addEventListener('DOMContentLoaded', () => {
-  fetchTabs();
+  fetchAllLists();
 });
