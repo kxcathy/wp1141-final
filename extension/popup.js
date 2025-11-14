@@ -15,10 +15,72 @@ function renderTabs(tabs = []) {
     const item = document.createElement('li');
     const title = document.createElement('span');
     title.textContent = `${index + 1}. ${tab.title || '未命名分頁'}`;
+    
+    const urlContainer = document.createElement('div');
+    urlContainer.className = 'url-container';
+    
     const url = document.createElement('small');
     url.textContent = tab.url || '';
+    
+    const copyButton = document.createElement('button');
+    copyButton.className = 'copy-button';
+    copyButton.setAttribute('aria-label', '複製網址');
+    copyButton.textContent = '📋';
+    copyButton.title = '複製網址';
+    
+    copyButton.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (tab.url) {
+        try {
+          await navigator.clipboard.writeText(tab.url);
+          copyButton.textContent = '✓';
+          copyButton.title = '已複製！';
+          setTimeout(() => {
+            copyButton.textContent = '📋';
+            copyButton.title = '複製網址';
+          }, 1500);
+        } catch (error) {
+          console.error('複製失敗:', error);
+          copyButton.textContent = '✗';
+          setTimeout(() => {
+            copyButton.textContent = '📋';
+          }, 1500);
+        }
+      }
+    });
+    
+    const deleteButton = document.createElement('button');
+    deleteButton.className = 'delete-button';
+    deleteButton.setAttribute('aria-label', '刪除分頁');
+    deleteButton.textContent = '🗑️';
+    deleteButton.title = '刪除分頁';
+    
+    deleteButton.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        const response = await chrome.runtime.sendMessage({ 
+          type: 'delete-tab', 
+          url: tab.url 
+        });
+        if (response?.status === 'ok') {
+          // Re-fetch and re-render the updated list
+          await fetchTabs();
+          statusEl.textContent = '已刪除分頁';
+        } else {
+          statusEl.textContent = '刪除失敗';
+        }
+      } catch (error) {
+        console.error('刪除失敗:', error);
+        statusEl.textContent = '無法刪除分頁';
+      }
+    });
+    
+    urlContainer.appendChild(url);
+    urlContainer.appendChild(copyButton);
+    urlContainer.appendChild(deleteButton);
+    
     item.appendChild(title);
-    item.appendChild(url);
+    item.appendChild(urlContainer);
     listEl.appendChild(item);
   });
 }

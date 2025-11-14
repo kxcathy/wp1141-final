@@ -17,4 +17,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === 'get-captured-tabs') {
     sendResponse({ status: 'ok', tabs: capturedTabs });
   }
+
+  if (message?.type === 'delete-tab') {
+    const urlToDelete = message.url;
+    const index = capturedTabs.findIndex(tab => tab.url === urlToDelete);
+    
+    if (index !== -1) {
+      capturedTabs.splice(index, 1);
+      sendResponse({ status: 'ok', tabs: capturedTabs });
+    } else {
+      sendResponse({ status: 'error', message: 'Tab not found' });
+    }
+  }
 });
