@@ -1,10 +1,12 @@
 const statusEl = document.getElementById('status');
 const listEl = document.getElementById('tabList');
 const captureButton = document.getElementById('captureButton');
-
 let allLists = [];
 let currentListId = null;
 const collapsedLists = new Set(); // Track which lists are collapsed
+const SHARE_API_URL =
+  (typeof window !== 'undefined' && window.SHARE_API_URL) || 'http://localhost:3000/api/lists';
+const sharePendingMap = new Map();
 
 function renderTabsForList(tabs = [], listId, isCurrentList = false) {
   const tabsContainer = document.createElement('ul');
@@ -180,6 +182,153 @@ function createEditableListName(listId, currentName, isCurrentList) {
   return nameContainer;
 }
 
+const expireOptions = [
+  { value: 1, label: '1 天' },
+  { value: 3, label: '3 天' },
+  { value: 7, label: '7 天' },
+  { value: 30, label: '30 天' },
+];
+
+function createShareControls(list) {
+  const panel = document.createElement('div');
+  panel.className = 'share-controls';
+
+  const expireSelect = document.createElement('select');
+  expireOptions.forEach((option) => {
+    const el = document.createElement('option');
+    el.value = option.value.toString();
+    el.textContent = option.label;
+    if (option.value === 7) {
+      el.selected = true;
+    }
+    expireSelect.appendChild(el);
+  });
+
+  const customInput = document.createElement('input');
+  customInput.type = 'text';
+  customInput.placeholder = '自訂 ID（可選）';
+
+  const publishBtn = document.createElement('button');
+  publishBtn.type = 'button';
+  publishBtn.textContent = '發布清單';
+  publishBtn.addEventListener('click', () => {
+    publishListFor(
+      list.id,
+      Number(expireSelect.value) || 7,
+      customInput.value.trim(),
+      statusElFor(list.id),
+      publishBtn
+    );
+  });
+
+  const statusEl = document.createElement('div');
+  statusEl.className = 'share-status';
+  statusEl.dataset.listId = list.id;
+
+  panel.appendChild(expireSelect);
+  panel.appendChild(customInput);
+  panel.appendChild(publishBtn);
+  panel.appendChild(statusEl);
+  return panel;
+}
+
+function statusElFor(listId) {
+  return listEl.querySelector(`.share-status[data-list-id="${listId}"]`);
+}
+
+function setShareStatusEl(resultEl, message, isError = false) {
+  if (!resultEl) return;
+  resultEl.innerHTML = '';
+  resultEl.textContent = message;
+  resultEl.style.color = isError ? '#dc2626' : '#0f172a';
+  const existingBtn = resultEl.querySelector('button');
+  if (!isError && existingBtn) {
+    existingBtn.remove();
+  }
+}
+
+async function publishListFor(listId, expireDays, customId, resultEl, button) {
+  if (sharePendingMap.get(listId)) return;
+  const list = allLists.find((l) => l.id === listId);
+  if (!list) {
+    setShareStatusEl(resultEl, '找不到該清單', true);
+    return;
+  }
+
+  const websiteList = list.tabs
+    .filter((tab) => tab.url)
+    .map((tab) => ({
+      title: tab.title || '未命名分頁',
+      url: tab.url,
+    }));
+
+  if (!websiteList.length) {
+    setShareStatusEl(resultEl, '清單內沒有有效的分頁', true);
+    return;
+  }
+
+  sharePendingMap.set(listId, true);
+  if (button) button.disabled = true;
+  setShareStatusEl(resultEl, '發布中…');
+
+  try {
+    const payload = {
+      websiteList,
+      expireDays,
+      ...(customId ? { customId } : {}),
+    };
+
+    const response = await fetch(SHARE_API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const responseText = await response.text();
+    let result;
+    if (response.headers.get('content-type')?.includes('application/json')) {
+      result = JSON.parse(responseText);
+    }
+
+    if (!response.ok) {
+      const message = result?.error || responseText || '分享失敗';
+      throw new Error(message);
+    }
+
+    if (!result?.success) {
+      throw new Error(result?.error || '分享失敗');
+    }
+
+    const shareUrl = result.data?.url;
+    if (!shareUrl) {
+      throw new Error('未取得分享網址');
+    }
+
+    resultEl.innerHTML = `分享網址：<a href="${shareUrl}" target="_blank" rel="noreferrer">${shareUrl}</a>`;
+    const copyButton = document.createElement('button');
+    copyButton.type = 'button';
+    copyButton.textContent = '複製';
+    copyButton.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        copyButton.textContent = '已複製';
+        setTimeout(() => {
+          copyButton.textContent = '複製';
+        }, 1500);
+      } catch {
+        copyButton.textContent = '複製失敗';
+      }
+    });
+    resultEl.appendChild(copyButton);
+    resultEl.style.color = '#0f172a';
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '分享失敗';
+    setShareStatusEl(resultEl, message, true);
+  } finally {
+    sharePendingMap.delete(listId);
+    if (button) button.disabled = false;
+  }
+}
 function renderAllLists() {
   listEl.innerHTML = '';
   
@@ -204,6 +353,8 @@ function renderAllLists() {
       tabsContainer.style.display = 'none';
     }
     listSection.appendChild(tabsContainer);
+    
+    listSection.appendChild(createShareControls(list));
     
     listEl.appendChild(listSection);
   });

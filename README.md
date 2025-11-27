@@ -1,6 +1,6 @@
 # Tab Organizer MVP
 
-A minimal Chrome Manifest V3 extension that captures all tabs in the current window, stores them in-memory inside the background service worker, and displays the captured list in the popup UI.
+A minimal Chrome Manifest V3 extension that captures all tabs in the current window, persists the captured collections in `chrome.storage.local`, and displays the latest lists inside the popup UI.
 
 ## Project Structure
 
@@ -17,7 +17,7 @@ A minimal Chrome Manifest V3 extension that captures all tabs in the current win
 4. Pin the extension (optional) so the action button is visible.
 5. Open several tabs in the current window.
 6. Click the extension icon → in the popup, press **整理目前視窗**.
-7. The popup lists all tabs (title + URL). Re-open the popup to see the last captured list; clear state by reloading the service worker or Chrome.
+7. The popup lists all tabs (title + URL). Re-open the popup to see the last captured collection even after closing Chrome; Chrome persists that data via `chrome.storage.local`.
 
 ## Roadmap Toward Full Feature Set
 

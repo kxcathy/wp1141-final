@@ -1,0 +1,23 @@
+body {
+  width: 100%;
+  max-width: none;
+  min-height: 100vh;
+  overflow-x: hidden;
+  display: flex;
+  justify-content: center;
+}
+
+#page-wrapper {
+  width: min(860px, 100%);
+  padding: 12px;
+}
+
+section {
+  padding-bottom: 24px;
+}
+
+#tabList {
+  flex: none;
+  max-height: none;
+}
+

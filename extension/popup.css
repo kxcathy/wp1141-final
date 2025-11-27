@@ -7,7 +7,11 @@ body {
   margin: 0;
   padding: 12px;
   background: #f8fafc;
-  width: 320px;
+  width: 500px;
+  max-width: 500px;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 header {
@@ -47,8 +51,10 @@ button:disabled {
   list-style: none;
   padding: 0;
   margin: 0;
-  max-height: 400px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .list-section {
@@ -211,4 +217,78 @@ button:disabled {
 .delete-button:active {
   background: #fecaca;
   transform: scale(0.98);
+}
+
+.share-controls {
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.share-controls select,
+.share-controls input {
+  width: 200px;
+  max-width: 100%;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.share-controls select:focus,
+.share-controls input:focus {
+  border-color: #1936c9;
+  box-shadow: 0 0 0 3px rgba(25, 54, 201, 0.1);
+  outline: none;
+}
+
+.share-controls button {
+  border: none;
+  background: #1936c9;
+  color: #fff;
+  padding: 6px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.share-controls button:disabled {
+  opacity: 0.4;
+  cursor: progress;
+}
+
+.share-controls button:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.share-status {
+  flex: 1 1 100%;
+  font-size: 0.85rem;
+  min-height: 1.2rem;
+  color: #0f172a;
+  word-break: break-word;
+}
+
+.share-status a {
+  color: #1d4ed8;
+}
+
+.share-status button {
+  border: none;
+  background: none;
+  color: #1d4ed8;
+  cursor: pointer;
+  padding: 0;
+  font-size: 0.85rem;
+}
+
+.share-status button:hover {
+  text-decoration: underline;
 }
