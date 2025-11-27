@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/db';
 import SharedListModel from '@/lib/models/SharedList';
 import { generateRandomId } from '@/utils/id-generator';
+import { parseDuration, durationToDate } from '@/utils/parse-duration';
 import { CreateListRequest, CreateListResponse } from '@/types';
 
 /**
@@ -15,7 +16,7 @@ export async function POST(request: NextRequest) {
 
     // 解析請求 body
     const body: CreateListRequest = await request.json();
-    const { websiteList, customId, expireDays = 7 } = body;
+    const { websiteList, customId, expireDays, expireMinutes, expireDuration } = body;
 
     // 驗證必填欄位
     if (!websiteList || !Array.isArray(websiteList) || websiteList.length === 0) {
@@ -84,8 +85,32 @@ export async function POST(request: NextRequest) {
     }
 
     // 計算過期時間
-    const expireTime = new Date();
-    expireTime.setDate(expireTime.getDate() + expireDays);
+    // 優先順序：expireDuration > expireMinutes > expireDays > 預設 7 天
+    let expireTime: Date;
+    
+    if (expireDuration) {
+      // 解析時間持續時間字串（例如："1天2小時30分鐘"）
+      const parsed = parseDuration(expireDuration);
+      if (!parsed) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: '無效的時間格式，請使用格式：X天Y小時Z分鐘（例如："1天2小時30分鐘"）',
+          } as CreateListResponse,
+          { status: 400 }
+        );
+      }
+      expireTime = durationToDate(parsed);
+    } else if (expireMinutes !== undefined) {
+      // 如果提供了 expireMinutes，使用分鐘級過期時間（用於測試）
+      expireTime = new Date();
+      expireTime.setMinutes(expireTime.getMinutes() + expireMinutes);
+    } else {
+      // 否則使用天數（預設 7 天）
+      const days = expireDays !== undefined ? expireDays : 7;
+      expireTime = new Date();
+      expireTime.setDate(expireTime.getDate() + days);
+    }
 
     // 生成分享網址
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';

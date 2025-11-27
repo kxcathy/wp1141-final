@@ -14,6 +14,7 @@ export default function ListViewPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [isChrome, setIsChrome] = useState(false);
+  const [currentTime, setCurrentTime] = useState(new Date()); // 用於自動更新剩餘時間
 
   // 偵測是否為 Chrome 瀏覽器
   useEffect(() => {
@@ -39,6 +40,7 @@ export default function ListViewPage() {
 
         if (data.success && data.data) {
           setList(data.data);
+          setCurrentTime(new Date()); // 初始化當前時間
         } else {
           setError(data.error || '找不到此清單');
         }
@@ -52,6 +54,31 @@ export default function ListViewPage() {
 
     fetchList();
   }, [randomId]);
+
+  // 自動更新剩餘時間（每秒更新一次）
+  useEffect(() => {
+    if (!list) return;
+
+    // 立即更新一次
+    setCurrentTime(new Date());
+
+    // 設置定時器，每秒更新一次
+    const interval = setInterval(() => {
+      const now = new Date();
+      setCurrentTime(now);
+
+      // 檢查是否已過期
+      const expireTime = new Date(list.expireTime);
+      if (now >= expireTime) {
+        // 清單已過期，可以選擇重新獲取狀態或顯示過期訊息
+        // 這裡我們只更新顯示，不重新獲取（避免頻繁請求）
+        clearInterval(interval);
+      }
+    }, 1000); // 每秒更新
+
+    // 清理定時器
+    return () => clearInterval(interval);
+  }, [list]);
 
   // 一鍵開啟所有分頁（僅 Chrome）
   const handleOpenAllTabs = () => {
@@ -93,27 +120,41 @@ export default function ListViewPage() {
     }
   };
 
-  // 計算剩餘時間
+  // 計算剩餘時間（使用 currentTime 狀態以實現自動更新）
   const getTimeRemaining = (expireTime: Date) => {
-    const now = new Date();
     const expire = new Date(expireTime);
-    const diff = expire.getTime() - now.getTime();
+    const diff = expire.getTime() - currentTime.getTime();
 
     if (diff <= 0) {
-      return '已過期';
+      return { text: '已過期', className: 'expired' };
     }
 
     const days = Math.floor(diff / (1000 * 60 * 60 * 24));
     const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
     const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+    const seconds = Math.floor((diff % (1000 * 60)) / 1000);
 
+    let text: string;
+    let className: string = '';
+
+    // 根據剩餘時間長短顯示不同精度和樣式
+    const totalMinutes = Math.floor(diff / (1000 * 60));
+    
     if (days > 0) {
-      return `剩餘 ${days} 天 ${hours} 小時`;
+      text = `剩餘 ${days} 天 ${hours} 小時`;
     } else if (hours > 0) {
-      return `剩餘 ${hours} 小時 ${minutes} 分鐘`;
+      text = `剩餘 ${hours} 小時 ${minutes} 分鐘`;
+    } else if (minutes > 0) {
+      text = `剩餘 ${minutes} 分 ${seconds} 秒`;
+      // 少於 5 分鐘顯示緊急，否則顯示警告
+      className = totalMinutes < 5 ? 'urgent' : 'warning';
     } else {
-      return `剩餘 ${minutes} 分鐘`;
+      text = `剩餘 ${seconds} 秒`;
+      // 少於 1 分鐘顯示緊急
+      className = 'urgent';
     }
+
+    return { text, className };
   };
 
   if (loading) {
@@ -151,9 +192,14 @@ export default function ListViewPage() {
             </div>
           )}
           <div className={styles.meta}>
-            <span className={styles.timeRemaining}>
-              {getTimeRemaining(list.expireTime)}
-            </span>
+            {(() => {
+              const timeInfo = getTimeRemaining(list.expireTime);
+              return (
+                <span className={`${styles.timeRemaining} ${timeInfo.className ? styles[timeInfo.className] : ''}`}>
+                  {timeInfo.text}
+                </span>
+              );
+            })()}
             <button onClick={handleCopyLink} className={styles.copyButton}>
               📋 複製連結
             </button>
