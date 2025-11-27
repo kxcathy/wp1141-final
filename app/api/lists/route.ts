@@ -72,7 +72,7 @@ export async function POST(request: NextRequest) {
     }
 
     // 生成隨機 ID（確保唯一性）
-    let randomId: string;
+    let randomId = '';
     let isUnique = false;
     let attempts = 0;
     const maxAttempts = 10;

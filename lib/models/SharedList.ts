@@ -1,5 +1,7 @@
-import mongoose, { Schema, Model, Document } from 'mongoose';
+import mongoose, { Schema, Model, type HydratedDocument } from 'mongoose';
 import { SharedList, WebsiteItem } from '@/types';
+
+export type SharedListDocument = HydratedDocument<SharedList>;
 
 // 定義 WebsiteItem Schema
 const WebsiteItemSchema = new Schema<WebsiteItem>({
@@ -92,9 +94,9 @@ const SharedListSchema = new Schema<SharedList>(
 // - expireTime: index (for cleanup queries)
 
 // 建立 Model
-const SharedListModel: Model<SharedList & Document> =
-  mongoose.models.SharedList ||
-  mongoose.model<SharedList & Document>('SharedList', SharedListSchema);
+const SharedListModel: Model<SharedList> =
+  (mongoose.models.SharedList as Model<SharedList>) ||
+  mongoose.model<SharedList>('SharedList', SharedListSchema);
 
 export default SharedListModel;
 
