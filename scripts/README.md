@@ -5,6 +5,8 @@
 ## 檔案說明
 
 - `test-api.js` - 完整的 API 測試腳本，測試所有 endpoints
+- `test-duration-format.js` - 測試時間持續時間格式功能（X天Y小時Z分鐘）
+- `create-expired-list.js` - 創建即將過期的清單（用於測試清理功能）
 
 ## 前置需求
 
@@ -139,6 +141,42 @@ API 測試開始
 - 確認自訂 ID 只包含字母、數字、連字號(-)和底線(_)
 - 不能包含空格或特殊字符
 
+## 時間持續時間格式
+
+API 現在支援靈活的時間格式 `expireDuration`，可以使用 `X天Y小時Z分鐘` 的格式：
+
+### 支援的格式範例
+
+```json
+{
+  "websiteList": [...],
+  "expireDuration": "1天2小時30分鐘"  // 1天2小時30分鐘後過期
+}
+```
+
+**格式說明：**
+- `"1天2小時30分鐘"` - 完整格式
+- `"2小時15分鐘"` - 只有小時和分鐘
+- `"30分鐘"` - 只有分鐘
+- `"3天"` - 只有天數
+- `"5小時"` - 只有小時
+- `"1 天 2 小時 30 分鐘"` - 支援空格（會自動移除）
+
+**優先順序：**
+1. `expireDuration`（如果提供）
+2. `expireMinutes`（如果提供）
+3. `expireDays`（如果提供，否則預設 7 天）
+
+### 測試時間格式
+
+```bash
+# 測試各種時間格式
+npm run test:duration
+
+# 或直接執行
+node scripts/test-duration-format.js
+```
+
 ## 手動測試 API
 
 除了使用測試腳本，你也可以使用以下工具手動測試：
@@ -146,7 +184,7 @@ API 測試開始
 ### 使用 curl
 
 ```bash
-# 創建清單
+# 創建清單（使用天數）
 curl -X POST http://localhost:3000/api/lists \
   -H "Content-Type: application/json" \
   -d '{
@@ -155,6 +193,27 @@ curl -X POST http://localhost:3000/api/lists \
       {"title": "GitHub", "url": "https://github.com"}
     ],
     "expireDays": 7
+  }'
+
+# 創建清單（使用時間格式：1天2小時30分鐘）
+curl -X POST http://localhost:3000/api/lists \
+  -H "Content-Type: application/json" \
+  -d '{
+    "websiteList": [
+      {"title": "Google", "url": "https://www.google.com"},
+      {"title": "GitHub", "url": "https://github.com"}
+    ],
+    "expireDuration": "1天2小時30分鐘"
+  }'
+
+# 創建清單（使用分鐘，用於測試）
+curl -X POST http://localhost:3000/api/lists \
+  -H "Content-Type: application/json" \
+  -d '{
+    "websiteList": [
+      {"title": "Google", "url": "https://www.google.com"}
+    ],
+    "expireMinutes": 5
   }'
 
 # 取得清單

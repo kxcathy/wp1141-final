@@ -20,7 +20,9 @@ export interface SharedList {
 export interface CreateListRequest {
   websiteList: WebsiteItem[];
   customId?: string;
-  expireDays?: number; // 預設 7 天
+  expireDays?: number; // 預設 7 天（向後兼容）
+  expireMinutes?: number; // 可選：分鐘級過期時間（向後兼容，用於測試）
+  expireDuration?: string; // 可選：時間持續時間字串，格式：X天Y小時Z分鐘（例如："1天2小時30分鐘"）
 }
 
 export interface CreateListResponse {

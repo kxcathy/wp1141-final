@@ -8,7 +8,10 @@
     "start": "next start",
     "lint": "next lint",
     "test:api": "node scripts/test-api.js",
-    "test:api:local": "node scripts/test-api.js http://localhost:3000"
+    "test:api:local": "node scripts/test-api.js http://localhost:3000",
+    "test:expired": "node scripts/create-expired-list.js",
+    "test:expired:5min": "node scripts/create-expired-list.js http://localhost:3000 5",
+    "test:duration": "node scripts/test-duration-format.js"
   },
   "dependencies": {
     "next": "^14.2.0",
