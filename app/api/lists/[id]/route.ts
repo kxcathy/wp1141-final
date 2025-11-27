@@ -65,6 +65,7 @@ export async function GET(
         randomId: list.randomId,
         customId: list.customId,
         url: list.url,
+        name: list.name,
         expireTime: list.expireTime,
         websiteList: list.websiteList,
         createdAt: list.createdAt,

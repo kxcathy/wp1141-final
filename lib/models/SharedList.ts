@@ -57,6 +57,13 @@ const SharedListSchema = new Schema<SharedList>(
       required: [true, '分享網址為必填'],
       trim: true,
     },
+    name: {
+      type: String,
+      required: [true, '清單名稱為必填'],
+      trim: true,
+      maxlength: [120, '清單名稱長度不可超過 120 個字元'],
+      default: '分享清單',
+    },
     expireTime: {
       type: Date,
       required: [true, '過期時間為必填'],

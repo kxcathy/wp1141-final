@@ -3,6 +3,12 @@
   color: #0f172a;
 }
 
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 body {
   margin: 0;
   padding: 12px;
@@ -227,14 +233,28 @@ button:disabled {
   background: #fff;
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  align-items: flex-end;
+  gap: 12px;
+  align-items: flex-start;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
 }
 
+.share-controls .share-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 180px;
+  flex: 1 1 200px;
+}
+
+.share-controls label {
+  font-size: 0.8rem;
+  color: #475569;
+  font-weight: 600;
+}
+
 .share-controls select,
-.share-controls input {
-  width: 200px;
+.share-controls input:not([type='number']),
+.share-controls input[type='number'] {
   max-width: 100%;
   padding: 5px 10px;
   border-radius: 6px;
@@ -247,6 +267,62 @@ button:disabled {
   border-color: #1936c9;
   box-shadow: 0 0 0 3px rgba(25, 54, 201, 0.1);
   outline: none;
+}
+
+.share-controls small {
+  font-size: 0.75rem;
+  color: #94a3b8;
+}
+
+.duration-group {
+  flex: 1 1 100%;
+  min-width: 100%;
+}
+
+.duration-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.duration-input-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.duration-input-wrapper input {
+  flex: 1;
+  width: 100%;
+}
+
+.duration-unit {
+  font-size: 0.85rem;
+  color: #475569;
+}
+
+.share-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+
+.share-actions .primary-actions,
+.share-actions .secondary-actions,
+.share-actions--info {
+  width: 100%;
+}
+
+.share-actions .secondary-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.share-actions button {
+  min-width: 110px;
+  width: 100%;
 }
 
 .share-controls button {
@@ -274,6 +350,94 @@ button:disabled {
   min-height: 1.2rem;
   color: #0f172a;
   word-break: break-word;
+}
+
+.share-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.share-info-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.share-info-meta {
+  font-size: 0.8rem;
+  color: #64748b;
+}
+
+.share-copy-button {
+  border: none;
+  background: none;
+  color: #1d4ed8;
+  cursor: pointer;
+  padding: 0;
+  font-size: 0.85rem;
+}
+
+.share-copy-button:hover {
+  text-decoration: underline;
+}
+
+.custom-id-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.custom-id-editor label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+.custom-id-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.custom-id-controls input {
+  padding: 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 0.95rem;
+  width: 100%;
+}
+
+.custom-id-controls button {
+  width: 100%;
+}*** End Patch
+
+.secondary-actions--stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.secondary-actions--stack > button,
+.secondary-actions--stack .custom-id-controls button {
+  width: 100%;
+}
+
+.custom-id-status {
+  font-size: 0.8rem;
+  color: #475569;
+  min-height: 1rem;
+}
+
+.custom-id-status.success {
+  color: #10b981;
+}
+
+.custom-id-status.error {
+  color: #dc2626;
 }
 
 .share-status a {

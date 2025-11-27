@@ -8,6 +8,238 @@ const SHARE_API_URL =
   (typeof window !== 'undefined' && window.SHARE_API_URL) || 'http://localhost:3000/api/lists';
 const sharePendingMap = new Map();
 
+function formatDate(ts) {
+  if (!ts) return '';
+  const date = typeof ts === 'number' ? new Date(ts) : new Date(ts);
+  return date.toLocaleString('zh-TW', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+function parseDurationInputs(daysValue, hoursValue, minutesValue) {
+  const parse = (val) => {
+    const num = Number(val);
+    if (Number.isNaN(num) || num < 0) return 0;
+    return Math.min(num, 999); // reasonable cap
+  };
+
+  const days = parse(daysValue);
+  const hours = parse(hoursValue);
+  const minutes = parse(minutesValue);
+
+  if (days === 0 && hours === 0 && minutes === 0) {
+    return { valid: false };
+  }
+
+  const parts = [];
+  if (days > 0) parts.push(`${days}天`);
+  if (hours > 0) parts.push(`${hours}小時`);
+  if (minutes > 0) parts.push(`${minutes}分鐘`);
+
+  return {
+    valid: true,
+    durationText: parts.join(''),
+  };
+}
+
+function renderShareInfo(resultEl, sharedInfo) {
+  if (!resultEl || !sharedInfo) return;
+
+  resultEl.innerHTML = '';
+
+  const infoText = document.createElement('div');
+  infoText.className = 'share-info';
+
+  const link = document.createElement('a');
+  link.href = sharedInfo.shareUrl;
+  link.target = '_blank';
+  link.rel = 'noreferrer';
+  link.textContent = sharedInfo.shareUrl;
+
+  const linkWrapper = document.createElement('div');
+  linkWrapper.className = 'share-info-link';
+  linkWrapper.appendChild(document.createTextNode('分享網址：'));
+  linkWrapper.appendChild(link);
+
+  const copyButton = document.createElement('button');
+  copyButton.type = 'button';
+  copyButton.className = 'share-copy-button';
+  copyButton.textContent = '複製';
+  copyButton.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(sharedInfo.shareUrl);
+      copyButton.textContent = '已複製';
+      setTimeout(() => {
+        copyButton.textContent = '複製';
+      }, 1500);
+    } catch {
+      copyButton.textContent = '複製失敗';
+    }
+  });
+  linkWrapper.appendChild(copyButton);
+
+  const meta = document.createElement('div');
+  meta.className = 'share-info-meta';
+  const parts = [];
+  if (sharedInfo.customId) {
+    parts.push(`自訂 ID：${sharedInfo.customId}`);
+  }
+  if (sharedInfo.publishedAt) {
+    parts.push(`發布時間：${formatDate(sharedInfo.publishedAt)}`);
+  }
+  if (sharedInfo.expireTime) {
+    parts.push(`到期：${formatDate(sharedInfo.expireTime)}`);
+  }
+  meta.textContent = parts.join('｜');
+
+  infoText.appendChild(linkWrapper);
+  if (parts.length > 0) {
+    infoText.appendChild(meta);
+  }
+
+  resultEl.appendChild(infoText);
+  resultEl.style.color = '#0f172a';
+}
+
+function hasActiveShare(sharedInfo) {
+  if (!sharedInfo) return false;
+  if (sharedInfo.expireTime && sharedInfo.expireTime <= Date.now()) {
+    return false;
+  }
+  return true;
+}
+
+async function updateSharedList(listId, resultEl, button) {
+  const list = allLists.find((l) => l.id === listId);
+  if (!list || !list.sharedInfo) {
+    setShareStatusEl(resultEl, '沒有可更新的分享資訊', true);
+    return;
+  }
+
+  const websiteList = list.tabs
+    .filter((tab) => tab.url)
+    .map((tab) => ({
+      title: tab.title || '未命名分頁',
+      url: tab.url,
+    }));
+
+  if (!websiteList.length) {
+    setShareStatusEl(resultEl, '清單內沒有有效的分頁', true);
+    return;
+  }
+
+  if (button) button.disabled = true;
+  setShareStatusEl(resultEl, '更新中…');
+
+  try {
+    const response = await fetch(`${SHARE_API_URL}/${list.sharedInfo.randomId}/update`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ websiteList, name: list.name || '分享清單' }),
+    });
+
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+      throw new Error(result?.error || '更新失敗');
+    }
+
+    setShareStatusEl(resultEl, '清單已更新');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '更新失敗';
+    setShareStatusEl(resultEl, message, true);
+  } finally {
+    if (button) button.disabled = false;
+    renderShareInfo(resultEl, list.sharedInfo);
+  }
+}
+
+function createCustomIdEditor(list) {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'custom-id-editor';
+
+  const label = document.createElement('label');
+  label.textContent = '自訂 ID';
+  label.setAttribute('for', `customId-${list.id}`);
+
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.id = `customId-${list.id}`;
+  input.placeholder = '例如：my-list';
+  input.value = list.sharedInfo?.customId || '';
+  input.pattern = '^[A-Za-z0-9_-]+$';
+
+  const controls = document.createElement('div');
+  controls.className = 'custom-id-controls';
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = '更新自訂 ID';
+
+  const message = document.createElement('div');
+  message.className = 'custom-id-status';
+
+  button.addEventListener('click', async () => {
+    const value = input.value.trim();
+    if (!/^[A-Za-z0-9_-]+$/.test(value)) {
+      message.textContent = '自訂 ID 僅能包含字母、數字、連字號(-)、底線(_)';
+      message.className = 'custom-id-status error';
+      return;
+    }
+    message.textContent = '更新中…';
+    message.className = 'custom-id-status';
+    button.disabled = true;
+    try {
+      const response = await fetch(`${SHARE_API_URL}/${list.sharedInfo.randomId}/custom-id`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ customId: value }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result?.error || '更新失敗');
+      }
+      list.sharedInfo.customId = value;
+      const listIndex = allLists.findIndex((l) => l.id === list.id);
+      if (listIndex !== -1) {
+        allLists[listIndex] = { ...list };
+      }
+      chrome.runtime.sendMessage(
+        {
+          type: 'mark-shared-info',
+          listId: list.id,
+          sharedInfo: list.sharedInfo,
+        },
+        (response) => {
+          if (chrome.runtime.lastError) {
+            console.error('Failed to persist custom ID:', chrome.runtime.lastError);
+          } else if (response?.status !== 'ok') {
+            console.error('Failed to persist custom ID:', response?.message);
+          }
+        }
+      );
+      message.textContent = '自訂 ID 已更新';
+      message.className = 'custom-id-status success';
+      renderShareInfo(statusElFor(list.id), list.sharedInfo);
+    } catch (error) {
+      message.textContent = error instanceof Error ? error.message : '更新失敗';
+      message.className = 'custom-id-status error';
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  controls.appendChild(input);
+  controls.appendChild(button);
+
+  wrapper.appendChild(label);
+  wrapper.appendChild(controls);
+  wrapper.appendChild(message);
+  return wrapper;
+}
+
 function renderTabsForList(tabs = [], listId, isCurrentList = false) {
   const tabsContainer = document.createElement('ul');
   tabsContainer.className = 'tabs-container';
@@ -182,52 +414,131 @@ function createEditableListName(listId, currentName, isCurrentList) {
   return nameContainer;
 }
 
-const expireOptions = [
-  { value: 1, label: '1 天' },
-  { value: 3, label: '3 天' },
-  { value: 7, label: '7 天' },
-  { value: 30, label: '30 天' },
-];
-
 function createShareControls(list) {
   const panel = document.createElement('div');
   panel.className = 'share-controls';
+  const statusEl = document.createElement('div');
+  statusEl.className = 'share-status';
+  statusEl.dataset.listId = list.id;
 
-  const expireSelect = document.createElement('select');
-  expireOptions.forEach((option) => {
-    const el = document.createElement('option');
-    el.value = option.value.toString();
-    el.textContent = option.label;
-    if (option.value === 7) {
-      el.selected = true;
-    }
-    expireSelect.appendChild(el);
-  });
+  const shareIsActive = hasActiveShare(list.sharedInfo);
 
+  if (shareIsActive) {
+    renderShareInfo(statusEl, list.sharedInfo);
+
+  const actionRow = document.createElement('div');
+  actionRow.className = 'share-actions share-actions--info';
+    const rightCol = document.createElement('div');
+    rightCol.className = 'secondary-actions secondary-actions--stack';
+
+    const updateBtn = document.createElement('button');
+    updateBtn.type = 'button';
+    updateBtn.textContent = '更新內容';
+    updateBtn.addEventListener('click', () => {
+      updateSharedList(list.id, statusEl, updateBtn);
+    });
+
+    rightCol.appendChild(updateBtn);
+    rightCol.appendChild(createCustomIdEditor(list));
+    actionRow.appendChild(rightCol);
+    panel.appendChild(statusEl);
+    panel.appendChild(actionRow);
+    return panel;
+  }
+
+  const durationField = document.createElement('div');
+  durationField.className = 'share-field duration-group';
+  const durationLabel = document.createElement('label');
+  durationLabel.textContent = '有效期限';
+  durationField.appendChild(durationLabel);
+
+  const durationInputsWrap = document.createElement('div');
+  durationInputsWrap.className = 'duration-inputs';
+
+  const createNumberInput = (ariaLabel, unitLabel) => {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'duration-input-wrapper';
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = '0';
+    input.inputMode = 'numeric';
+    input.placeholder = '0';
+    input.setAttribute('aria-label', ariaLabel);
+    const suffix = document.createElement('span');
+    suffix.className = 'duration-unit';
+    suffix.textContent = unitLabel;
+    wrapper.appendChild(input);
+    wrapper.appendChild(suffix);
+    return { wrapper, input };
+  };
+
+  const { wrapper: dayWrapper, input: dayInput } = createNumberInput('天數', '天');
+  const { wrapper: hourWrapper, input: hourInput } = createNumberInput('小時數', '小時');
+  const { wrapper: minuteWrapper, input: minuteInput } = createNumberInput('分鐘數', '分鐘');
+
+  durationInputsWrap.appendChild(dayWrapper);
+  durationInputsWrap.appendChild(hourWrapper);
+  durationInputsWrap.appendChild(minuteWrapper);
+
+  const durationHint = document.createElement('small');
+  durationHint.textContent = '至少輸入一項數字即可，預設為七天';
+
+  durationField.appendChild(durationInputsWrap);
+  durationField.appendChild(durationHint);
+
+  const customField = document.createElement('div');
+  customField.className = 'share-field';
+  const customLabel = document.createElement('label');
+  customLabel.textContent = '自訂 ID（可選）';
   const customInput = document.createElement('input');
   customInput.type = 'text';
-  customInput.placeholder = '自訂 ID（可選）';
+  customInput.placeholder = '例如：my-list';
+  const customHint = document.createElement('small');
+  customHint.textContent = '僅可包含字母、數字、連字號(-)、底線(_)';
+  customField.appendChild(customLabel);
+  customField.appendChild(customInput);
+  customField.appendChild(customHint);
 
   const publishBtn = document.createElement('button');
   publishBtn.type = 'button';
   publishBtn.textContent = '發布清單';
   publishBtn.addEventListener('click', () => {
+    const customDuration = parseDurationInputs(dayInput.value, hourInput.value, minuteInput.value);
+    const customId = customInput.value.trim();
+    const statusTarget = statusElFor(list.id);
+
+    if (!customDuration.valid) {
+      setShareStatusEl(statusTarget, '請輸入有效的天/小時/分鐘數，至少一個需要大於 0', true);
+      return;
+    }
+
     publishListFor(
       list.id,
-      Number(expireSelect.value) || 7,
-      customInput.value.trim(),
-      statusElFor(list.id),
+      {
+        expireDuration: customDuration.durationText,
+        customId,
+      },
+      statusTarget,
       publishBtn
     );
   });
 
-  const statusEl = document.createElement('div');
-  statusEl.className = 'share-status';
-  statusEl.dataset.listId = list.id;
+  const actionRow = document.createElement('div');
+  actionRow.className = 'share-actions';
+  const primaryActions = document.createElement('div');
+  primaryActions.className = 'primary-actions';
+  primaryActions.appendChild(customField);
+  const secondaryActions = document.createElement('div');
+  secondaryActions.className = 'secondary-actions';
+  secondaryActions.appendChild(publishBtn);
+  actionRow.appendChild(primaryActions);
+  actionRow.appendChild(secondaryActions);
 
-  panel.appendChild(expireSelect);
-  panel.appendChild(customInput);
-  panel.appendChild(publishBtn);
+  panel.appendChild(durationField);
+  panel.appendChild(actionRow);
+  if (list.sharedInfo && list.sharedInfo.expireTime && list.sharedInfo.expireTime <= Date.now()) {
+    setShareStatusEl(statusEl, '上次分享已過期，請重新發布');
+  }
   panel.appendChild(statusEl);
   return panel;
 }
@@ -247,7 +558,7 @@ function setShareStatusEl(resultEl, message, isError = false) {
   }
 }
 
-async function publishListFor(listId, expireDays, customId, resultEl, button) {
+async function publishListFor(listId, publishOptions, resultEl, button) {
   if (sharePendingMap.get(listId)) return;
   const list = allLists.find((l) => l.id === listId);
   if (!list) {
@@ -274,9 +585,17 @@ async function publishListFor(listId, expireDays, customId, resultEl, button) {
   try {
     const payload = {
       websiteList,
-      expireDays,
-      ...(customId ? { customId } : {}),
+      name: list.name || '分享清單',
+      ...(publishOptions?.customId ? { customId: publishOptions.customId } : {}),
     };
+
+    if (publishOptions?.expireDuration) {
+      payload.expireDuration = publishOptions.expireDuration;
+    } else if (typeof publishOptions?.expireDays === 'number') {
+      payload.expireDays = publishOptions.expireDays;
+    } else {
+      payload.expireDays = 7;
+    }
 
     const response = await fetch(SHARE_API_URL, {
       method: 'POST',
@@ -304,23 +623,42 @@ async function publishListFor(listId, expireDays, customId, resultEl, button) {
       throw new Error('未取得分享網址');
     }
 
-    resultEl.innerHTML = `分享網址：<a href="${shareUrl}" target="_blank" rel="noreferrer">${shareUrl}</a>`;
-    const copyButton = document.createElement('button');
-    copyButton.type = 'button';
-    copyButton.textContent = '複製';
-    copyButton.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(shareUrl);
-        copyButton.textContent = '已複製';
-        setTimeout(() => {
-          copyButton.textContent = '複製';
-        }, 1500);
-      } catch {
-        copyButton.textContent = '複製失敗';
+    const shareData = {
+      randomId: result.data.randomId,
+      customId: result.data.customId || '',
+      shareUrl,
+      publishedAt: Date.now(),
+      expireTime: result.data.expireTime ? new Date(result.data.expireTime).getTime() : null,
+    };
+
+    list.sharedInfo = shareData;
+    const listIndex = allLists.findIndex((l) => l.id === listId);
+    if (listIndex !== -1) {
+      allLists[listIndex] = { ...list };
+    }
+
+    chrome.runtime.sendMessage(
+      {
+        type: 'mark-shared-info',
+        listId,
+        sharedInfo: shareData,
+      },
+      (response) => {
+        if (chrome.runtime.lastError) {
+          console.error('Failed to persist shared info:', chrome.runtime.lastError);
+        } else if (response?.status !== 'ok') {
+          console.error('Failed to persist shared info:', response?.message);
+        }
       }
-    });
-    resultEl.appendChild(copyButton);
-    resultEl.style.color = '#0f172a';
+    );
+
+    renderShareInfo(resultEl, shareData);
+    if (button) {
+      button.textContent = '重新發布';
+    }
+
+    // Refresh UI so the share block switches to the "已發布" layout immediately
+    await fetchAllLists();
   } catch (error) {
     const message = error instanceof Error ? error.message : '分享失敗';
     setShareStatusEl(resultEl, message, true);

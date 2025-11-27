@@ -185,7 +185,7 @@ export default function ListViewPage() {
       <div className={styles.card}>
         {/* 標題區域 */}
         <div className={styles.header}>
-          <h1 className={styles.title}>分享清單</h1>
+          <h1 className={styles.title}>{list.name || '分享清單'}</h1>
           {list.customId && (
             <div className={styles.customId}>
               自訂 ID: <strong>{list.customId}</strong>

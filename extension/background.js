@@ -4,7 +4,11 @@ let lists = [];
 let currentListId = null;
 
 const stateInitialization = loadState().then((state) => {
-  lists = state.lists;
+  lists =
+    state.lists?.map((list) => ({
+      ...list,
+      sharedInfo: list.sharedInfo || null
+    })) ?? [];
   currentListId = state.currentListId;
 });
 
@@ -36,6 +40,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             minute: '2-digit'
           })}`,
           createdAt: Date.now(),
+          sharedInfo: null,
           tabs: tabs.map((tab) => ({
             id: tab.id,
             title: tab.title,
@@ -110,6 +115,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         .catch((error) => {
           console.error('Failed to persist rename:', error);
           sendResponse({ status: 'error', message: '無法更新資料' });
+        });
+    });
+    return true;
+  }
+
+  if (message?.type === 'mark-shared-info') {
+    ensureState().then(() => {
+      const { listId, sharedInfo } = message;
+      const list = lists.find((l) => l.id === listId);
+
+      if (!list) {
+        sendResponse({ status: 'error', message: 'List not found' });
+        return;
+      }
+
+      list.sharedInfo = sharedInfo || null;
+
+      saveState()
+        .then(() => sendResponse({ status: 'ok', list, allLists: lists }))
+        .catch((error) => {
+          console.error('Failed to persist shared info:', error);
+          sendResponse({ status: 'error', message: '無法更新分享狀態' });
         });
     });
     return true;

@@ -17,6 +17,18 @@ export async function POST(request: NextRequest) {
     // 解析請求 body
     const body: CreateListRequest = await request.json();
     const { websiteList, customId, expireDays, expireMinutes, expireDuration } = body;
+    const rawName = typeof body.name === 'string' ? body.name.trim() : '';
+    const listName = rawName || '分享清單';
+
+    if (rawName && rawName.length > 120) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: '清單名稱長度不可超過 120 個字元',
+        } as CreateListResponse,
+        { status: 400 }
+      );
+    }
 
     // 驗證必填欄位
     if (!websiteList || !Array.isArray(websiteList) || websiteList.length === 0) {
@@ -121,6 +133,7 @@ export async function POST(request: NextRequest) {
       randomId: randomId!,
       customId: customId || undefined,
       url: shareUrl,
+      name: listName,
       expireTime,
       websiteList,
     });
@@ -134,6 +147,7 @@ export async function POST(request: NextRequest) {
         randomId: savedList.randomId,
         customId: savedList.customId,
         url: savedList.url,
+        name: savedList.name,
         expireTime: savedList.expireTime,
       },
     } as CreateListResponse);

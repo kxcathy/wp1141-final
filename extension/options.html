@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <title>分享 API 設定</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <main>
+      <h1>分享 API 設定</h1>
+      <form id="apiForm">
+        <label>
+          API 基礎網址
+          <input
+            type="url"
+            id="apiBaseUrl"
+            placeholder="例如：https://your-app.vercel.app/api/lists"
+            required
+          />
+        </label>
+        <p class="hint">必須為有效的 URL，將用於發布與查詢分享清單。</p>
+        <div class="actions">
+          <button type="submit">儲存</button>
+          <button type="button" id="resetButton">恢復預設</button>
+        </div>
+        <div id="status" role="status" aria-live="polite"></div>
+      </form>
+    </main>
+    <script src="share-config.js"></script>
+    <script src="options.js"></script>
+  </body>
+</html>
+

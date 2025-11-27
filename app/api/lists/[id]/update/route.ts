@@ -18,6 +18,7 @@ export async function PUT(
     const { id } = params;
     const body: UpdateListRequest = await request.json();
     const { websiteList } = body;
+    const rawName = typeof body.name === 'string' ? body.name.trim() : undefined;
 
     if (!id) {
       return NextResponse.json(
@@ -82,6 +83,18 @@ export async function PUT(
 
     // 更新清單內容
     list.websiteList = websiteList;
+    if (rawName) {
+      if (rawName.length > 120) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: '清單名稱長度不可超過 120 個字元',
+          } as UpdateResponse,
+          { status: 400 }
+        );
+      }
+      list.name = rawName;
+    }
     list.updatedAt = new Date();
     await list.save();
 
@@ -91,6 +104,7 @@ export async function PUT(
       data: {
         randomId: list.randomId,
         customId: list.customId,
+        name: list.name,
         websiteList: list.websiteList,
         updatedAt: list.updatedAt,
       },

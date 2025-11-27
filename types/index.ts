@@ -10,6 +10,7 @@ export interface SharedList {
   randomId: string;
   customId?: string;
   url: string;
+  name: string;
   expireTime: Date;
   websiteList: WebsiteItem[];
   createdAt?: Date;
@@ -19,6 +20,7 @@ export interface SharedList {
 // API 請求/回應類型
 export interface CreateListRequest {
   websiteList: WebsiteItem[];
+  name?: string;
   customId?: string;
   expireDays?: number; // 預設 7 天（向後兼容）
   expireMinutes?: number; // 可選：分鐘級過期時間（向後兼容，用於測試）
@@ -31,6 +33,7 @@ export interface CreateListResponse {
     randomId: string;
     customId?: string;
     url: string;
+    name: string;
     expireTime: Date;
   };
   error?: string;
@@ -48,6 +51,7 @@ export interface UpdateCustomIdRequest {
 
 export interface UpdateListRequest {
   websiteList: WebsiteItem[];
+  name?: string;
 }
 
 export interface UpdateResponse {
