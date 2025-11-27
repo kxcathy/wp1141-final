@@ -1,0 +1,207 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import { SharedList } from '@/types';
+import styles from './page.module.css';
+
+export default function ListViewPage() {
+  const params = useParams();
+  const router = useRouter();
+  const randomId = params.random_id as string;
+
+  const [list, setList] = useState<SharedList | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [isChrome, setIsChrome] = useState(false);
+
+  // 偵測是否為 Chrome 瀏覽器
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const chrome = (window as any).chrome;
+      const userAgent = navigator.userAgent;
+      setIsChrome(!!chrome || userAgent.includes('Chrome'));
+    }
+  }, []);
+
+  // 取得清單資料
+  useEffect(() => {
+    const fetchList = async () => {
+      if (!randomId) {
+        setError('無效的清單 ID');
+        setLoading(false);
+        return;
+      }
+
+      try {
+        const response = await fetch(`/api/lists/${randomId}`);
+        const data = await response.json();
+
+        if (data.success && data.data) {
+          setList(data.data);
+        } else {
+          setError(data.error || '找不到此清單');
+        }
+      } catch (err) {
+        console.error('取得清單錯誤:', err);
+        setError('載入失敗，請稍後再試');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchList();
+  }, [randomId]);
+
+  // 一鍵開啟所有分頁（僅 Chrome）
+  const handleOpenAllTabs = () => {
+    if (!list || !isChrome) return;
+
+    // 檢查是否在 Extension 環境中
+    if (typeof (window as any).chrome !== 'undefined' && (window as any).chrome.tabs) {
+      // 在 Extension 環境中，使用 chrome.tabs.create
+      list.websiteList.forEach((item) => {
+        (window as any).chrome.tabs.create({ url: item.url });
+      });
+    } else {
+      // 在一般網頁環境中，使用 window.open
+      list.websiteList.forEach((item, index) => {
+        // 第一個分頁替換當前頁面，其他在新分頁開啟
+        if (index === 0) {
+          window.open(item.url, '_blank');
+        } else {
+          // 延遲開啟以避免被瀏覽器阻擋
+          setTimeout(() => {
+            window.open(item.url, '_blank');
+          }, index * 100);
+        }
+      });
+    }
+  };
+
+  // 複製連結
+  const handleCopyLink = async () => {
+    if (!list) return;
+
+    const url = window.location.href;
+    try {
+      await navigator.clipboard.writeText(url);
+      alert('連結已複製到剪貼簿！');
+    } catch (err) {
+      console.error('複製失敗:', err);
+      alert('複製失敗，請手動複製連結');
+    }
+  };
+
+  // 計算剩餘時間
+  const getTimeRemaining = (expireTime: Date) => {
+    const now = new Date();
+    const expire = new Date(expireTime);
+    const diff = expire.getTime() - now.getTime();
+
+    if (diff <= 0) {
+      return '已過期';
+    }
+
+    const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+    const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+    const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+
+    if (days > 0) {
+      return `剩餘 ${days} 天 ${hours} 小時`;
+    } else if (hours > 0) {
+      return `剩餘 ${hours} 小時 ${minutes} 分鐘`;
+    } else {
+      return `剩餘 ${minutes} 分鐘`;
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className={styles.container}>
+        <div className={styles.loading}>載入中...</div>
+      </div>
+    );
+  }
+
+  if (error || !list) {
+    return (
+      <div className={styles.container}>
+        <div className={styles.card}>
+          <div className={styles.error}>
+            <h2>❌ {error || '找不到此清單'}</h2>
+            <button onClick={() => router.push('/pages')} className={styles.button}>
+              返回搜尋頁
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={styles.container}>
+      <div className={styles.card}>
+        {/* 標題區域 */}
+        <div className={styles.header}>
+          <h1 className={styles.title}>分享清單</h1>
+          {list.customId && (
+            <div className={styles.customId}>
+              自訂 ID: <strong>{list.customId}</strong>
+            </div>
+          )}
+          <div className={styles.meta}>
+            <span className={styles.timeRemaining}>
+              {getTimeRemaining(list.expireTime)}
+            </span>
+            <button onClick={handleCopyLink} className={styles.copyButton}>
+              📋 複製連結
+            </button>
+          </div>
+        </div>
+
+        {/* 操作按鈕 */}
+        {isChrome && list.websiteList.length > 0 && (
+          <div className={styles.actions}>
+            <button onClick={handleOpenAllTabs} className={styles.openAllButton}>
+              🚀 一鍵開啟所有分頁
+            </button>
+          </div>
+        )}
+
+        {/* 網站列表 */}
+        <div className={styles.listContainer}>
+          <h2 className={styles.listTitle}>
+            網站列表 ({list.websiteList.length} 個)
+          </h2>
+          <ul className={styles.websiteList}>
+            {list.websiteList.map((item, index) => (
+              <li key={index} className={styles.websiteItem}>
+                <div className={styles.websiteHeader}>
+                  <span className={styles.index}>{index + 1}</span>
+                  <h3 className={styles.websiteTitle}>{item.title}</h3>
+                </div>
+                <a
+                  href={item.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={styles.websiteUrl}
+                >
+                  {item.url}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        {/* 返回按鈕 */}
+        <div className={styles.footer}>
+          <button onClick={() => router.push('/pages')} className={styles.backButton}>
+            ← 返回搜尋
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
