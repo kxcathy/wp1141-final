@@ -4,9 +4,141 @@ const captureButton = document.getElementById('captureButton');
 let allLists = [];
 let currentListId = null;
 const collapsedLists = new Set(); // Track which lists are collapsed
-const SHARE_API_URL =
+const viewMode = document.body?.dataset?.view || 'popup';
+const isPageView = viewMode === 'page';
+const openFullPageButton = document.getElementById('openFullPageButton');
+const getShareApiUrl = () =>
   (typeof window !== 'undefined' && window.SHARE_API_URL) || 'http://localhost:3000/api/lists';
 const sharePendingMap = new Map();
+const activeDropdowns = new Set();
+let dragState = null;
+let dragSourceElement = null;
+let currentDropTarget = null;
+let activeAddForm = null;
+let activeAddFormSection = null;
+
+function closeAllDropdowns() {
+  activeDropdowns.forEach((menu) => menu.classList.remove('is-open'));
+  activeDropdowns.clear();
+}
+
+function clearDragVisuals() {
+  if (dragSourceElement) {
+    dragSourceElement.classList.remove('dragging');
+    dragSourceElement = null;
+  }
+  document.querySelectorAll('.drag-over').forEach((el) => el.classList.remove('drag-over'));
+  dragState = null;
+  if (currentDropTarget) {
+    currentDropTarget.classList.remove('drag-over');
+    currentDropTarget = null;
+  }
+}
+
+if (isPageView) {
+  document.addEventListener('dragend', () => {
+    clearDragVisuals();
+  });
+}
+
+document.addEventListener('click', (event) => {
+  if (!event.target.closest('.open-list-control')) {
+    closeAllDropdowns();
+  }
+});
+
+openFullPageButton?.addEventListener('click', openFullPageView);
+
+function openFullPageView() {
+  const pageUrl = chrome.runtime.getURL('page.html');
+  chrome.tabs.create({ url: pageUrl });
+}
+
+function handleDragStart(event, listId, index) {
+  const target = event.currentTarget;
+  dragState = { listId, index };
+  dragSourceElement = target;
+  target.classList.add('dragging');
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('text/plain', '');
+}
+
+function handleDragOver(event) {
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+  if (isPageView) {
+    autoScrollDuringDrag(event);
+  }
+}
+
+function handleDragEnter(event) {
+  event.preventDefault();
+  const target = event.currentTarget;
+  if (currentDropTarget && currentDropTarget !== target) {
+    currentDropTarget.classList.remove('drag-over');
+  }
+  currentDropTarget = target;
+  target.classList.add('drag-over');
+}
+
+async function handleDrop(event, list) {
+  event.preventDefault();
+  const target = event.currentTarget;
+  target.classList.remove('drag-over');
+  if (!dragState || dragState.listId !== list.id) {
+    clearDragVisuals();
+    return;
+  }
+
+  const sourceIndex = dragState.index;
+  const destinationIndex = Number(target.dataset.index);
+  if (Number.isNaN(destinationIndex) || sourceIndex === destinationIndex) {
+    clearDragVisuals();
+    return;
+  }
+
+  const reorderedTabs = [...list.tabs];
+  const [movedTab] = reorderedTabs.splice(sourceIndex, 1);
+  const insertIndex = Math.min(destinationIndex, reorderedTabs.length);
+  reorderedTabs.splice(insertIndex, 0, movedTab);
+
+  list.tabs = reorderedTabs;
+  clearDragVisuals();
+
+  try {
+    await persistTabsOrder(list.id, reorderedTabs);
+    await fetchAllLists();
+  } catch (error) {
+    console.error('重新排序失敗:', error);
+    statusEl.textContent = '無法更新分頁排序';
+  }
+}
+
+async function persistTabsOrder(listId, tabs) {
+  try {
+    await chrome.runtime.sendMessage({
+      type: 'reorder-list-tabs',
+      listId,
+      tabs,
+    });
+  } catch (error) {
+    console.error('更新分頁順序時發生錯誤:', error);
+    throw error;
+  }
+}
+
+function autoScrollDuringDrag(event) {
+  const { clientY } = event;
+  const distanceFromTop = clientY;
+  const distanceFromBottom = window.innerHeight - clientY;
+  const THRESHOLD = 60;
+  const SPEED = 18;
+  if (distanceFromTop < THRESHOLD) {
+    window.scrollBy(0, -SPEED);
+  } else if (distanceFromBottom < THRESHOLD) {
+    window.scrollBy(0, SPEED);
+  }
+}
 
 function formatDate(ts) {
   if (!ts) return '';
@@ -135,7 +267,7 @@ async function updateSharedList(listId, resultEl, button) {
   setShareStatusEl(resultEl, '更新中…');
 
   try {
-    const response = await fetch(`${SHARE_API_URL}/${list.sharedInfo.randomId}/update`, {
+    const response = await fetch(`${getShareApiUrl()}/${list.sharedInfo.randomId}/update`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ websiteList, name: list.name || '分享清單' }),
@@ -192,7 +324,7 @@ function createCustomIdEditor(list) {
     message.className = 'custom-id-status';
     button.disabled = true;
     try {
-      const response = await fetch(`${SHARE_API_URL}/${list.sharedInfo.randomId}/custom-id`, {
+      const response = await fetch(`${getShareApiUrl()}/${list.sharedInfo.randomId}/custom-id`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ customId: value }),
@@ -240,7 +372,9 @@ function createCustomIdEditor(list) {
   return wrapper;
 }
 
-function renderTabsForList(tabs = [], listId, isCurrentList = false) {
+function renderTabsForList(list, isCurrentList = false) {
+  const tabs = list.tabs || [];
+  const listId = list.id;
   const tabsContainer = document.createElement('ul');
   tabsContainer.className = 'tabs-container';
   
@@ -253,6 +387,15 @@ function renderTabsForList(tabs = [], listId, isCurrentList = false) {
 
   tabs.forEach((tab, index) => {
     const item = document.createElement('li');
+    if (isPageView) {
+      item.draggable = true;
+      item.dataset.index = index;
+      item.addEventListener('dragstart', (event) => handleDragStart(event, listId, index));
+      item.addEventListener('dragend', () => clearDragVisuals());
+      item.addEventListener('dragover', handleDragOver);
+      item.addEventListener('dragenter', handleDragEnter);
+      item.addEventListener('drop', (event) => handleDrop(event, list));
+    }
     const title = document.createElement('span');
     title.textContent = `${index + 1}. ${tab.title || '未命名分頁'}`;
     
@@ -543,6 +686,234 @@ function createShareControls(list) {
   return panel;
 }
 
+function createDeleteListButton(list, listSection) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'list-delete-button';
+  button.textContent = '刪除清單';
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    showDeleteConfirmation(listSection, list.id);
+  });
+  return button;
+}
+
+async function executeListDeletion(listId) {
+  try {
+    const response = await chrome.runtime.sendMessage({ type: 'delete-list', listId });
+    if (response?.status === 'ok') {
+      statusEl.textContent = '已刪除清單';
+      await fetchAllLists();
+    } else {
+      statusEl.textContent = response?.message || '刪除失敗';
+    }
+  } catch (error) {
+    console.error('刪除清單失敗:', error);
+    statusEl.textContent = '無法刪除清單';
+  }
+}
+
+function showDeleteConfirmation(listSection, listId) {
+  if (listSection.querySelector('.delete-confirmation')) return;
+  const confirmation = document.createElement('div');
+  confirmation.className = 'delete-confirmation';
+
+  const prompt = document.createElement('p');
+  prompt.textContent = '確定要刪除此清單？此操作將移除所有分頁資料。';
+
+  const actions = document.createElement('div');
+  actions.className = 'delete-confirmation-actions';
+
+  const confirmBtn = document.createElement('button');
+  confirmBtn.type = 'button';
+  confirmBtn.className = 'confirm-delete-button';
+  confirmBtn.textContent = '確定';
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'cancel-delete-button';
+  cancelBtn.textContent = '取消';
+
+  confirmBtn.addEventListener('click', async () => {
+    confirmation.remove();
+    await executeListDeletion(listId);
+  });
+  cancelBtn.addEventListener('click', () => confirmation.remove());
+
+  actions.appendChild(confirmBtn);
+  actions.appendChild(cancelBtn);
+  confirmation.appendChild(prompt);
+  confirmation.appendChild(actions);
+  listSection.appendChild(confirmation);
+}
+
+function createOpenListControl(list) {
+  const container = document.createElement('div');
+  container.className = 'open-list-control';
+  let currentMode = 'new';
+
+  const openButton = document.createElement('button');
+  openButton.type = 'button';
+  openButton.className = 'open-list-main';
+
+  const label = document.createElement('span');
+  label.className = 'open-list-main-label';
+  label.textContent = '開啟清單';
+
+  const modeDisplay = document.createElement('span');
+  modeDisplay.className = 'open-list-mode-display';
+
+  const optionsMenu = document.createElement('div');
+  optionsMenu.className = 'open-list-options';
+
+  const options = [
+    { key: 'new', label: '新視窗' },
+    { key: 'current', label: '目前視窗' },
+  ];
+
+  const updateModeLabel = () => {
+    const option = options.find((item) => item.key === currentMode);
+    modeDisplay.textContent = `${option?.label || '新視窗'} ▾`;
+  };
+
+  const setSelectedOption = (mode) => {
+    options.forEach((option) => {
+      const optionButton = optionsMenu.querySelector(`.open-list-option[data-mode="${option.key}"]`);
+      if (optionButton) {
+        optionButton.dataset.active = option.key === mode ? 'true' : 'false';
+      }
+    });
+  };
+
+  const closeOptions = () => {
+    optionsMenu.classList.remove('is-open');
+    activeDropdowns.delete(optionsMenu);
+  };
+
+  const openOptions = () => {
+    closeAllDropdowns();
+    optionsMenu.classList.add('is-open');
+    activeDropdowns.add(optionsMenu);
+  };
+
+  const toggleOptions = () => {
+    if (optionsMenu.classList.contains('is-open')) {
+      closeOptions();
+      return;
+    }
+    openOptions();
+  };
+
+  openButton.addEventListener('click', () => {
+    closeOptions();
+    openListByMode(list, currentMode);
+  });
+
+  modeDisplay.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleOptions();
+  });
+
+  optionsMenu.addEventListener('click', (event) => {
+    event.stopPropagation();
+  });
+
+  options.forEach((option) => {
+    const optionButton = document.createElement('button');
+    optionButton.type = 'button';
+    optionButton.className = 'open-list-option';
+    optionButton.textContent = option.label;
+    optionButton.dataset.mode = option.key;
+    optionButton.addEventListener('click', (event) => {
+      event.stopPropagation();
+      currentMode = option.key;
+      updateModeLabel();
+      setSelectedOption(option.key);
+      closeOptions();
+    });
+    optionsMenu.appendChild(optionButton);
+  });
+
+  updateModeLabel();
+  setSelectedOption(currentMode);
+
+  openButton.appendChild(label);
+  openButton.appendChild(modeDisplay);
+  container.appendChild(openButton);
+  container.appendChild(optionsMenu);
+  return container;
+}
+
+async function openListByMode(list, mode) {
+  const urls = list.tabs
+    .filter((tab) => tab.url)
+    .map((tab) => tab.url)
+    .filter(Boolean);
+
+  if (!urls.length) {
+    statusEl.textContent = '清單內沒有有效的分頁';
+    return;
+  }
+
+  try {
+    statusEl.textContent = '正在開啟清單…';
+    if (mode === 'current') {
+      await appendUrlsToCurrentWindow(urls);
+      statusEl.textContent = '已將清單加入目前視窗';
+    } else {
+      await openUrlsInNewWindow(urls);
+      statusEl.textContent = '已在新視窗開啟清單';
+    }
+  } catch (error) {
+    console.error('開啟清單失敗:', error);
+    statusEl.textContent = '無法開啟清單';
+  }
+}
+
+function openUrlsInNewWindow(urls) {
+  return new Promise((resolve, reject) => {
+    chrome.windows.create({ url: urls }, (win) => {
+      const err = chrome.runtime.lastError;
+      if (err) {
+        reject(err);
+        return;
+      }
+      resolve(win);
+    });
+  });
+}
+
+function appendUrlsToCurrentWindow(urls) {
+  return new Promise((resolve, reject) => {
+    chrome.windows.getCurrent({ populate: false }, (win) => {
+      const err = chrome.runtime.lastError;
+      if (err) {
+        reject(err);
+        return;
+      }
+      (async () => {
+        try {
+          for (const url of urls) {
+            await new Promise((tabResolve, tabReject) => {
+              chrome.tabs.create({ windowId: win.id, url, active: false }, (tab) => {
+                const tabErr = chrome.runtime.lastError;
+                if (tabErr) {
+                  tabReject(tabErr);
+                  return;
+                }
+                tabResolve(tab);
+              });
+            });
+          }
+          resolve();
+        } catch (tabError) {
+          reject(tabError);
+        }
+      })();
+    });
+  });
+}
+
 function statusElFor(listId) {
   return listEl.querySelector(`.share-status[data-list-id="${listId}"]`);
 }
@@ -597,7 +968,7 @@ async function publishListFor(listId, publishOptions, resultEl, button) {
       payload.expireDays = 7;
     }
 
-    const response = await fetch(SHARE_API_URL, {
+    const response = await fetch(getShareApiUrl(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -685,7 +1056,18 @@ function renderAllLists() {
     const nameContainer = createEditableListName(list.id, list.name, isCurrentList);
     listSection.appendChild(nameContainer);
     
-    const tabsContainer = renderTabsForList(list.tabs, list.id, isCurrentList);
+    const actionsContainer = document.createElement('div');
+    actionsContainer.className = 'list-actions';
+    actionsContainer.appendChild(createDeleteListButton(list, listSection));
+    if (isPageView) {
+      actionsContainer.appendChild(createOpenListControl(list));
+    }
+    listSection.appendChild(actionsContainer);
+
+    const addEntryWrapper = createAddEntryButton(listSection, list);
+    listSection.appendChild(addEntryWrapper);
+
+    const tabsContainer = renderTabsForList(list, isCurrentList);
     const isCollapsed = collapsedLists.has(list.id);
     if (isCollapsed) {
       tabsContainer.style.display = 'none';
@@ -696,6 +1078,120 @@ function renderAllLists() {
     
     listEl.appendChild(listSection);
   });
+}
+
+function createAddEntryButton(listSection, list) {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'add-entry-wrapper';
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'add-entry-button';
+  button.textContent = '+ 新增分頁';
+  button.addEventListener('click', () => {
+    if (activeAddFormSection === listSection) {
+      removeActiveAddForm();
+      return;
+    }
+    showAddEntryForm(listSection, list);
+  });
+
+  wrapper.appendChild(button);
+  return wrapper;
+}
+
+function removeActiveAddForm() {
+  if (activeAddForm) {
+    activeAddForm.remove();
+  }
+  activeAddForm = null;
+  activeAddFormSection = null;
+}
+
+function showAddEntryForm(listSection, list) {
+  removeActiveAddForm();
+
+  const form = document.createElement('form');
+  form.className = 'inline-add-form';
+
+  const urlInput = document.createElement('input');
+  urlInput.type = 'url';
+  urlInput.placeholder = '貼上分頁網址';
+  urlInput.required = true;
+  urlInput.className = 'inline-add-input';
+
+  const titleInput = document.createElement('input');
+  titleInput.type = 'text';
+  titleInput.placeholder = '分頁名稱（選填）';
+  titleInput.className = 'inline-add-input';
+
+  const actions = document.createElement('div');
+  actions.className = 'inline-add-actions';
+
+  const confirmButton = document.createElement('button');
+  confirmButton.type = 'submit';
+  confirmButton.className = 'inline-add-confirm';
+  confirmButton.textContent = '確定';
+  confirmButton.disabled = true;
+
+  const cancelButton = document.createElement('button');
+  cancelButton.type = 'button';
+  cancelButton.className = 'inline-add-cancel';
+  cancelButton.textContent = '取消';
+  cancelButton.addEventListener('click', () => removeActiveAddForm());
+
+  const toggleConfirmState = () => {
+    confirmButton.disabled = urlInput.value.trim().length === 0;
+  };
+
+  urlInput.addEventListener('input', toggleConfirmState);
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const urlValue = urlInput.value.trim();
+    if (!urlValue) return;
+    const titleValue = titleInput.value.trim() || '未命名分頁';
+    confirmButton.disabled = true;
+    try {
+      await addListEntry(list.id, { url: urlValue, title: titleValue });
+      removeActiveAddForm();
+    } catch (error) {
+      console.error('新增分頁失敗:', error);
+      statusEl.textContent = '無法新增分頁';
+      confirmButton.disabled = false;
+    }
+  });
+
+  actions.appendChild(confirmButton);
+  actions.appendChild(cancelButton);
+  form.appendChild(urlInput);
+  form.appendChild(titleInput);
+  form.appendChild(actions);
+
+  const tabsContainer = listSection.querySelector('.tabs-container');
+  if (tabsContainer) {
+    listSection.insertBefore(form, tabsContainer);
+  } else {
+    listSection.appendChild(form);
+  }
+
+  activeAddForm = form;
+  activeAddFormSection = listSection;
+  urlInput.focus();
+}
+
+async function addListEntry(listId, tab) {
+  const response = await chrome.runtime.sendMessage({
+    type: 'add-tab-entry',
+    listId,
+    tab,
+  });
+  if (response?.status === 'ok') {
+    statusEl.textContent = '已新增分頁';
+    await fetchAllLists();
+  } else {
+    throw new Error(response?.message || '新增分頁失敗');
+  }
 }
 
 async function createNewList() {

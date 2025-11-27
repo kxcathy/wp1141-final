@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Tab Organizer MVP",
+  "name": "Tab Organizer",
   "description": "Capture current window tabs into a quick list for review.",
   "version": "0.1.0",
   "action": {
@@ -21,7 +21,7 @@
     "service_worker": "background.js",
     "type": "module"
   },
-  "permissions": ["tabs", "storage"],
+  "permissions": ["tabs", "storage", "windows"],
   "host_permissions": ["<all_urls>"],
   "options_page": "options.html"
 }

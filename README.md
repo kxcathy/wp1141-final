@@ -1,12 +1,12 @@
-# Tab Organizer MVP
+# Tab Organizer
 
-A minimal Chrome Manifest V3 extension that captures all tabs in the current window, persists the captured collections in `chrome.storage.local`, and displays the latest lists inside the popup UI.
+Tab Organizer is a Chrome Manifest V3 extension that captures all tabs in the current window, persists the resulting lists in `chrome.storage.local`, and renders them inside the popup UI.
 
 ## Project Structure
 
 - `extension/manifest.json` – MV3 configuration (popup, service worker, permissions, icons)
 - `extension/background.js` – service worker maintaining the in-memory tab list and responding to popup requests
-- `extension/popup.html` / `popup.css` / `popup.js` – popup UI that triggers tab capture (整理分頁) and renders the latest list
+- `extension/popup.html` / `popup.css` / `lists-ui.js` – popup UI that triggers tab capture (整理分頁) and renders the latest list
 - `extension/icons/` – simple placeholder icons for Chrome UI
 
 ## Local Testing (Chrome)

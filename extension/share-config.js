@@ -2,6 +2,10 @@ if (!window.SHARE_DEFAULT_API_URL) {
   window.SHARE_DEFAULT_API_URL = 'https://wp1141-final.vercel.app/api/lists';
 }
 
+if (!window.SHARE_API_URL) {
+  window.SHARE_API_URL = window.SHARE_DEFAULT_API_URL;
+}
+
 async function loadApiConfig() {
   try {
     const { shareConfig } = await chrome.storage.local.get({

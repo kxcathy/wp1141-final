@@ -95,7 +95,7 @@ npm run test:api:local
 
 **解決方法**：
 1. 重新載入 Extension（在 `chrome://extensions` 頁面點擊重新載入）
-2. 確認 `popup.js` 中有 `createShareControls()` 函數
+2. 確認 `lists-ui.js` 中有 `createShareControls()` 函數
 3. 確認 `renderAllLists()` 中有呼叫 `createShareControls()`
 
 ## 驗證資料庫中的資料
@@ -127,7 +127,7 @@ db.shared_lists.countDocuments()
 
 當用戶在 Extension 中點擊「發布清單」時：
 
-1. **Extension 端** (`popup.js`)
+1. **Extension 端** (`lists-ui.js`)
    - 收集清單資料（網站列表）
    - 準備 API 請求（包含 `expireDays` 和可選的 `customId`）
    - 呼叫 `POST /api/lists`

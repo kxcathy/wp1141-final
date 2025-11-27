@@ -3,18 +3,20 @@
   <head>
     <meta charset="utf-8" />
     <title>整理分頁</title>
+    <link rel="stylesheet" href="shared.css" />
     <link rel="stylesheet" href="popup.css" />
   </head>
-  <body>
+  <body data-view="popup">
+    <button id="openFullPageButton" class="goto-page-button" type="button">前往完整頁面</button>
     <header>
       <h1>整理分頁</h1>
-      <button id="captureButton">建立新清單</button>
+      <button id="captureButton" type="button">建立新清單</button>
     </header>
     <section id="status" aria-live="polite"></section>
     <section>
       <ul id="tabList" aria-live="polite"></ul>
     </section>
     <script src="share-config.js"></script>
-    <script type="module" src="popup.js"></script>
+    <script type="module" src="lists-ui.js"></script>
   </body>
 </html>

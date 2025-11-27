@@ -120,6 +120,100 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === 'delete-list') {
+    ensureState().then(() => {
+      const { listId } = message;
+      const index = lists.findIndex((l) => l.id === listId);
+
+      if (index === -1) {
+        sendResponse({ status: 'error', message: '找不到清單' });
+        return;
+      }
+
+      lists.splice(index, 1);
+      if (currentListId === listId) {
+        currentListId = lists[0]?.id ?? null;
+      }
+
+      saveState()
+        .then(() =>
+          sendResponse({
+            status: 'ok',
+            lists,
+            currentListId
+          })
+        )
+        .catch((error) => {
+          console.error('Failed to persist delete list:', error);
+          sendResponse({ status: 'error', message: '無法刪除清單' });
+        });
+    });
+    return true;
+  }
+
+  if (message?.type === 'reorder-list-tabs') {
+    ensureState().then(() => {
+      const { listId, tabs: reorderedTabs } = message;
+      const list = lists.find((l) => l.id === listId);
+
+      if (!list) {
+        sendResponse({ status: 'error', message: 'List not found' });
+        return;
+      }
+
+      list.tabs = Array.isArray(reorderedTabs) ? reorderedTabs : list.tabs;
+
+      saveState()
+        .then(() =>
+          sendResponse({
+            status: 'ok',
+            lists,
+            currentListId
+          })
+        )
+        .catch((error) => {
+          console.error('Failed to persist tabs order:', error);
+          sendResponse({ status: 'error', message: '無法儲存排序' });
+        });
+    });
+    return true;
+  }
+
+  if (message?.type === 'add-tab-entry') {
+    ensureState().then(() => {
+      const { listId, tab } = message;
+      const list = lists.find((l) => l.id === listId);
+
+      if (!list) {
+        sendResponse({ status: 'error', message: 'List not found' });
+        return;
+      }
+
+      const newTab = {
+        id: generateListId(),
+        title: tab.title || '未命名分頁',
+        url: tab.url,
+        pinned: Boolean(tab.pinned),
+      };
+
+      list.tabs.push(newTab);
+
+      saveState()
+        .then(() =>
+          sendResponse({
+            status: 'ok',
+            lists,
+            currentListId,
+          })
+        )
+        .catch((error) => {
+          console.error('Failed to persist new tab:', error);
+          sendResponse({ status: 'error', message: '無法新增分頁' });
+        });
+    });
+    return true;
+  }
+
   if (message?.type === 'mark-shared-info') {
     ensureState().then(() => {
       const { listId, sharedInfo } = message;

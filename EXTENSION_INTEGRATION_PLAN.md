@@ -54,7 +54,7 @@
 **目標**：讓 Extension 支援 "X天Y小時Z分鐘" 格式
 
 **實作內容**：
-- [ ] 在 `popup.js` 中加入時間格式輸入選項
+- [ ] 在 `lists-ui.js` 中加入時間格式輸入選項
 - [ ] 提供兩種模式：
   - 簡單模式：下拉選單（1天、3天、7天、30天）
   - 進階模式：文字輸入框（支援 "1天2小時30分鐘"）
@@ -62,7 +62,7 @@
 - [ ] 更新 `publishListFor()` 函數支援 `expireDuration`
 
 **檔案修改**：
-- `extension/popup.js` - 更新 `createShareControls()` 和 `publishListFor()`
+- `extension/lists-ui.js` - 更新 `createShareControls()` 和 `publishListFor()`
 
 #### 1.2 記錄已發布清單狀態
 **目標**：儲存清單的發布狀態和分享資訊
@@ -86,7 +86,7 @@
 
 **檔案修改**：
 - `extension/background.js` - 更新資料結構
-- `extension/popup.js` - 更新 UI 顯示邏輯
+- `extension/lists-ui.js` - 更新 UI 顯示邏輯
 - `extension/storage.js` - 確保資料結構相容
 
 #### 1.3 API URL 配置管理
@@ -115,7 +115,7 @@
 - [ ] 顯示更新狀態
 
 **檔案修改**：
-- `extension/popup.js` - 新增更新功能
+- `extension/lists-ui.js` - 新增更新功能
 
 #### 2.2 更新自訂 ID
 **目標**：允許為已發布清單設定/更新自訂 ID
@@ -127,7 +127,7 @@
 - [ ] 顯示設定結果
 
 **檔案修改**：
-- `extension/popup.js` - 新增自訂 ID 管理功能
+- `extension/lists-ui.js` - 新增自訂 ID 管理功能
 
 #### 2.3 清單狀態同步
 **目標**：檢查已發布清單是否過期
@@ -138,7 +138,7 @@
 - [ ] 可選：自動檢查清單狀態
 
 **檔案修改**：
-- `extension/popup.js` - 新增狀態檢查邏輯
+- `extension/lists-ui.js` - 新增狀態檢查邏輯
 
 ---
 
