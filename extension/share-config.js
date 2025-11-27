@@ -1,5 +1,5 @@
 if (!window.SHARE_DEFAULT_API_URL) {
-  window.SHARE_DEFAULT_API_URL = 'http://localhost:3000/api/lists';
+  window.SHARE_DEFAULT_API_URL = 'https://wp1141-final.vercel.app/api/lists';
 }
 
 async function loadApiConfig() {
