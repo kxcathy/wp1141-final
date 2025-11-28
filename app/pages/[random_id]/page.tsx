@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { SharedList } from '@/types';
 import styles from './page.module.css';
@@ -15,6 +15,8 @@ export default function ListViewPage() {
   const [error, setError] = useState('');
   const [isChrome, setIsChrome] = useState(false);
   const [currentTime, setCurrentTime] = useState(new Date()); // 用於自動更新剩餘時間
+  const [isExpired, setIsExpired] = useState(false); // 清單是否已過期
+  const [isDeleted, setIsDeleted] = useState(false); // 清單是否已被刪除
 
   // 偵測是否為 Chrome 瀏覽器
   useEffect(() => {
@@ -25,7 +27,59 @@ export default function ListViewPage() {
     }
   }, []);
 
-  // 取得清單資料
+  // 檢查清單狀態的函數
+  const checkListStatus = useCallback(async (showLoading = false) => {
+    if (!randomId) return;
+
+    if (showLoading) {
+      setLoading(true);
+    }
+
+    try {
+      const response = await fetch(`/api/lists/${randomId}`);
+      const data = await response.json();
+
+      if (response.status === 404) {
+        // 清單不存在（已被刪除）
+        setIsDeleted(true);
+        setError('此清單已被刪除');
+        setList(null);
+        return;
+      }
+
+      if (response.status === 410 || (data.error && data.error.includes('過期'))) {
+        // 清單已過期
+        setIsExpired(true);
+        setError('此清單已過期');
+        // 保留清單資料但標記為過期
+        if (data.data) {
+          setList(data.data);
+        }
+        return;
+      }
+
+      if (data.success && data.data) {
+        // 清單正常
+        setList(data.data);
+        setCurrentTime(new Date());
+        setIsExpired(false);
+        setIsDeleted(false);
+        setError('');
+      } else {
+        setError(data.error || '找不到此清單');
+        setIsDeleted(true);
+      }
+    } catch (err) {
+      console.error('檢查清單狀態錯誤:', err);
+      // 網路錯誤時不更新狀態，保持現有顯示
+    } finally {
+      if (showLoading) {
+        setLoading(false);
+      }
+    }
+  }, [randomId]);
+
+  // 取得清單資料（初始載入）
   useEffect(() => {
     const fetchList = async () => {
       if (!randomId) {
@@ -34,30 +88,15 @@ export default function ListViewPage() {
         return;
       }
 
-      try {
-        const response = await fetch(`/api/lists/${randomId}`);
-        const data = await response.json();
-
-        if (data.success && data.data) {
-          setList(data.data);
-          setCurrentTime(new Date()); // 初始化當前時間
-        } else {
-          setError(data.error || '找不到此清單');
-        }
-      } catch (err) {
-        console.error('取得清單錯誤:', err);
-        setError('載入失敗，請稍後再試');
-      } finally {
-        setLoading(false);
-      }
+      await checkListStatus(true);
     };
 
     fetchList();
-  }, [randomId]);
+  }, [randomId, checkListStatus]);
 
   // 自動更新剩餘時間（每秒更新一次）
   useEffect(() => {
-    if (!list) return;
+    if (!list || isDeleted) return;
 
     // 立即更新一次
     setCurrentTime(new Date());
@@ -69,16 +108,29 @@ export default function ListViewPage() {
 
       // 檢查是否已過期
       const expireTime = new Date(list.expireTime);
-      if (now >= expireTime) {
-        // 清單已過期，可以選擇重新獲取狀態或顯示過期訊息
-        // 這裡我們只更新顯示，不重新獲取（避免頻繁請求）
+      if (now >= expireTime && !isExpired) {
+        // 清單已過期，立即重新檢查 API 確認狀態
         clearInterval(interval);
+        checkListStatus();
       }
     }, 1000); // 每秒更新
 
     // 清理定時器
     return () => clearInterval(interval);
-  }, [list]);
+  }, [list, isDeleted, isExpired, checkListStatus]);
+
+  // 定期檢查清單狀態（每 30 秒檢查一次）
+  useEffect(() => {
+    if (!randomId || loading || isDeleted) return;
+
+    // 設置定期檢查定時器
+    const checkInterval = setInterval(() => {
+      checkListStatus(false); // 不顯示載入狀態
+    }, 30000); // 每 30 秒檢查一次
+
+    // 清理定時器
+    return () => clearInterval(checkInterval);
+  }, [randomId, loading, isDeleted, checkListStatus]);
 
   // 一鍵開啟所有分頁（僅 Chrome）
   const handleOpenAllTabs = () => {
@@ -165,12 +217,37 @@ export default function ListViewPage() {
     );
   }
 
-  if (error || !list) {
+  // 如果清單已被刪除或發生錯誤，顯示錯誤訊息
+  if (isDeleted || error || !list) {
     return (
       <div className={styles.container}>
         <div className={styles.card}>
           <div className={styles.error}>
             <h2>❌ {error || '找不到此清單'}</h2>
+            {isDeleted && (
+              <p style={{ marginTop: '1rem', color: '#666' }}>
+                此清單可能已被建立者刪除。
+              </p>
+            )}
+            <button onClick={() => router.push('/pages')} className={styles.button}>
+              返回搜尋頁
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 如果清單已過期，顯示過期訊息並隱藏內容
+  if (isExpired) {
+    return (
+      <div className={styles.container}>
+        <div className={styles.card}>
+          <div className={styles.error}>
+            <h2>⏰ 此清單已過期</h2>
+            <p style={{ marginTop: '1rem', color: '#666' }}>
+              此分享清單的有效期限已過，無法再查看內容。
+            </p>
             <button onClick={() => router.push('/pages')} className={styles.button}>
               返回搜尋頁
             </button>
@@ -250,4 +327,5 @@ export default function ListViewPage() {
     </div>
   );
 }
+
 
