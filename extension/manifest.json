@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Tab Organizer",
   "description": "Capture current window tabs into a quick list for review.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "action": {
     "default_popup": "popup.html",
     "default_title": "整理分頁",
