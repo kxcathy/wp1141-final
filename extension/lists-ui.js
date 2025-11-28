@@ -698,7 +698,92 @@ function createDeleteListButton(list, listSection) {
   return button;
 }
 
-async function executeListDeletion(listId) {
+/**
+ * 檢查清單是否被分享
+ */
+function isListShared(listId) {
+  const list = allLists.find((l) => l.id === listId);
+  return list?.sharedInfo?.randomId ? true : false;
+}
+
+/**
+ * 刪除資料庫中的分享清單
+ */
+async function deleteSharedListFromDatabase(randomId) {
+  try {
+    const response = await fetch(`${getShareApiUrl()}/${randomId}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+      throw new Error(result?.error || '刪除分享清單失敗');
+    }
+
+    return { success: true, deletedCount: result.data?.deletedCount || 0 };
+  } catch (error) {
+    console.error('刪除分享清單失敗:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : '刪除分享清單失敗',
+    };
+  }
+}
+
+/**
+ * 顯示第二層確認視窗（詢問是否刪除被分享的版本）
+ */
+function showDeleteSharedConfirmation(listSection, listId, randomId, onConfirm, onCancel) {
+  // 移除第一層確認視窗
+  const firstConfirmation = listSection.querySelector('.delete-confirmation');
+  if (firstConfirmation) {
+    firstConfirmation.remove();
+  }
+
+  // 如果已經有第二層確認視窗，不重複顯示
+  if (listSection.querySelector('.delete-shared-confirmation')) return;
+
+  const confirmation = document.createElement('div');
+  confirmation.className = 'delete-confirmation delete-shared-confirmation';
+
+  const prompt = document.createElement('p');
+  prompt.textContent = '此清單已被分享，是否要刪除被分享的版本？刪除後其他人將無法再存取此分享清單。';
+
+  const actions = document.createElement('div');
+  actions.className = 'delete-confirmation-actions';
+
+  const yesBtn = document.createElement('button');
+  yesBtn.type = 'button';
+  yesBtn.className = 'confirm-delete-button';
+  yesBtn.textContent = '是';
+
+  const noBtn = document.createElement('button');
+  noBtn.type = 'button';
+  noBtn.className = 'cancel-delete-button';
+  noBtn.textContent = '否';
+
+  yesBtn.addEventListener('click', async () => {
+    confirmation.remove();
+    await onConfirm(listId, randomId);
+  });
+
+  noBtn.addEventListener('click', async () => {
+    confirmation.remove();
+    await onCancel(listId);
+  });
+
+  actions.appendChild(yesBtn);
+  actions.appendChild(noBtn);
+  confirmation.appendChild(prompt);
+  confirmation.appendChild(actions);
+  listSection.appendChild(confirmation);
+}
+
+/**
+ * 執行本地清單刪除
+ */
+async function deleteLocalList(listId) {
   try {
     const response = await chrome.runtime.sendMessage({ type: 'delete-list', listId });
     if (response?.status === 'ok') {
@@ -711,6 +796,98 @@ async function executeListDeletion(listId) {
     console.error('刪除清單失敗:', error);
     statusEl.textContent = '無法刪除清單';
   }
+}
+
+/**
+ * 執行完整的清單刪除流程
+ */
+async function executeListDeletion(listId, listSection) {
+  // 檢查清單是否被分享
+  if (!isListShared(listId)) {
+    // 沒有分享，直接刪除本地紀錄
+    await deleteLocalList(listId);
+    return;
+  }
+
+  // 有分享，取得 randomId
+  const list = allLists.find((l) => l.id === listId);
+  const randomId = list?.sharedInfo?.randomId;
+
+  if (!randomId) {
+    // 沒有 randomId，直接刪除本地紀錄
+    await deleteLocalList(listId);
+    return;
+  }
+
+  // 如果沒有傳入 listSection，嘗試找到它
+  if (!listSection) {
+    // 嘗試通過 list name 找到對應的 listSection
+    const listNameEl = Array.from(document.querySelectorAll('.list-name')).find(
+      (el) => {
+        const section = el.closest('.list-section');
+        if (!section) return false;
+        // 檢查這個 section 是否包含刪除按鈕，且按鈕的點擊事件會觸發這個 listId
+        const deleteBtn = section.querySelector('.list-delete-button');
+        return deleteBtn && section;
+      }
+    );
+    listSection = listNameEl?.closest('.list-section') || null;
+  }
+
+  if (!listSection) {
+    // 找不到對應的 listSection，直接執行刪除流程（使用 confirm 作為備選）
+    const shouldDeleteShared = confirm(
+      '此清單已被分享，是否要刪除被分享的版本？刪除後其他人將無法再存取此分享清單。'
+    );
+    if (shouldDeleteShared) {
+      await handleDeleteWithSharedList(listId, randomId);
+    } else {
+      await handleDeleteWithoutSharedList(listId);
+    }
+    return;
+  }
+
+  // 顯示第二層確認視窗
+  showDeleteSharedConfirmation(
+    listSection,
+    listId,
+    randomId,
+    handleDeleteWithSharedList, // 用戶點擊「是」
+    handleDeleteWithoutSharedList // 用戶點擊「否」
+  );
+}
+
+/**
+ * 處理刪除分享版本的流程（用戶點擊「是」）
+ */
+async function handleDeleteWithSharedList(listId, randomId) {
+  // 先刪除資料庫中的分享清單
+  statusEl.textContent = '正在刪除分享清單…';
+  const deleteResult = await deleteSharedListFromDatabase(randomId);
+
+  if (!deleteResult.success) {
+    // 刪除失敗，詢問用戶是否仍要刪除本地紀錄
+    const shouldContinue = confirm(
+      `無法刪除分享清單：${deleteResult.error}\n\n是否仍要刪除本地清單？`
+    );
+    if (!shouldContinue) {
+      statusEl.textContent = '已取消刪除';
+      return;
+    }
+  } else {
+    statusEl.textContent = `已刪除分享清單（${deleteResult.deletedCount} 個版本）`;
+  }
+
+  // 刪除本地紀錄
+  await deleteLocalList(listId);
+}
+
+/**
+ * 處理不刪除分享版本的流程（用戶點擊「否」）
+ */
+async function handleDeleteWithoutSharedList(listId) {
+  // 只刪除本地紀錄，保留資料庫中的分享清單
+  await deleteLocalList(listId);
 }
 
 function showDeleteConfirmation(listSection, listId) {
@@ -736,7 +913,7 @@ function showDeleteConfirmation(listSection, listId) {
 
   confirmBtn.addEventListener('click', async () => {
     confirmation.remove();
-    await executeListDeletion(listId);
+    await executeListDeletion(listId, listSection);
   });
   cancelBtn.addEventListener('click', () => confirmation.remove());
 
