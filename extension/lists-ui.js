@@ -16,6 +16,7 @@ let dragSourceElement = null;
 let currentDropTarget = null;
 let activeAddForm = null;
 let activeAddFormSection = null;
+let captureMode = 'close'; // 'close' | 'keep'
 
 function closeAllDropdowns() {
   activeDropdowns.forEach((menu) => menu.classList.remove('is-open'));
@@ -46,12 +47,113 @@ document.addEventListener('click', (event) => {
     closeAllDropdowns();
   }
 });
-
 openFullPageButton?.addEventListener('click', openFullPageView);
 
 function openFullPageView() {
   const pageUrl = chrome.runtime.getURL('page.html');
   chrome.tabs.create({ url: pageUrl });
+}
+
+function setupCaptureModeControls() {
+  if (!captureButton) return;
+
+  const wrapper = document.createElement('div');
+  wrapper.className = 'capture-controls';
+
+  // Move existing button into wrapper
+  const parent = captureButton.parentElement;
+  if (parent) {
+    parent.insertBefore(wrapper, captureButton);
+  }
+  wrapper.appendChild(captureButton);
+
+  // Build integrated label + mode display inside main button
+  const labelSpan = document.createElement('span');
+  labelSpan.className = 'capture-main-label';
+  labelSpan.textContent = '建立新清單';
+
+  const modeDisplay = document.createElement('span');
+  modeDisplay.className = 'capture-mode-display';
+
+  captureButton.textContent = '';
+  captureButton.appendChild(labelSpan);
+  captureButton.appendChild(modeDisplay);
+
+  const optionsMenu = document.createElement('div');
+  optionsMenu.className = 'capture-options';
+
+  const options = [
+    { key: 'close', label: '並關閉視窗' },
+    { key: 'keep', label: '保留視窗' },
+  ];
+
+  const updateModeLabel = () => {
+    const current = options.find((o) => o.key === captureMode);
+    modeDisplay.textContent = current ? `${current.label} ▾` : '並關閉視窗 ▾';
+  };
+
+  const setSelectedOption = () => {
+    options.forEach((option) => {
+      const btn = optionsMenu.querySelector(`.capture-option[data-mode="${option.key}"]`);
+      if (btn) {
+        btn.dataset.active = option.key === captureMode ? 'true' : 'false';
+      }
+    });
+  };
+
+  const closeOptions = () => {
+    optionsMenu.classList.remove('is-open');
+    activeDropdowns.delete(optionsMenu);
+  };
+
+  const openOptions = () => {
+    closeAllDropdowns();
+    optionsMenu.classList.add('is-open');
+    activeDropdowns.add(optionsMenu);
+  };
+
+  const toggleOptions = () => {
+    if (optionsMenu.classList.contains('is-open')) {
+      closeOptions();
+    } else {
+      openOptions();
+    }
+  };
+
+  options.forEach((option) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'capture-option';
+    btn.textContent = option.label;
+    btn.dataset.mode = option.key;
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      captureMode = option.key;
+      updateModeLabel();
+      setSelectedOption();
+      closeOptions();
+    });
+    optionsMenu.appendChild(btn);
+  });
+
+  updateModeLabel();
+  setSelectedOption();
+
+  captureButton.addEventListener('click', (event) => {
+    if (modeDisplay.contains(event.target)) {
+      event.stopPropagation();
+      toggleOptions();
+      return;
+    }
+    closeOptions();
+    createNewList();
+  });
+
+  optionsMenu.addEventListener('click', (event) => {
+    event.stopPropagation();
+  });
+
+  wrapper.appendChild(optionsMenu);
 }
 
 function handleDragStart(event, listId, index) {
@@ -137,6 +239,194 @@ function autoScrollDuringDrag(event) {
     window.scrollBy(0, -SPEED);
   } else if (distanceFromBottom < THRESHOLD) {
     window.scrollBy(0, SPEED);
+  }
+}
+
+async function togglePinForTab(listId, index, shouldPin) {
+  const list = allLists.find((l) => l.id === listId);
+  if (!list || !Array.isArray(list.tabs) || index < 0 || index >= list.tabs.length) {
+    throw new Error('找不到要更新的分頁');
+  }
+
+  const tabs = list.tabs.map((tab, i) =>
+    i === index ? { ...tab, pinned: shouldPin } : { ...tab }
+  );
+  const target = tabs[index];
+
+  const pinned = [];
+  const unpinned = [];
+
+  tabs.forEach((tab) => {
+    if (tab === target) {
+      if (tab.pinned) {
+        pinned.push(tab);
+      } else {
+        unpinned.unshift(tab);
+      }
+    } else if (tab.pinned) {
+      pinned.push(tab);
+    } else {
+      unpinned.push(tab);
+    }
+  });
+
+  const reorderedTabs = [...pinned, ...unpinned];
+  list.tabs = reorderedTabs;
+  await persistTabsOrder(listId, reorderedTabs);
+  await fetchAllLists();
+}
+
+async function focusPageAndCloseOtherTabs() {
+  const pageUrl = chrome.runtime.getURL('page.html');
+  return new Promise((resolve) => {
+    chrome.windows.getCurrent({ populate: true }, (win) => {
+      const err = chrome.runtime.lastError;
+      if (err || !win) {
+        console.error('取得目前視窗失敗:', err);
+        resolve();
+        return;
+      }
+
+      const existingPageTab =
+        win.tabs?.find((tab) => tab.url && tab.url.includes('page.html')) ?? null;
+
+      const activateAndCloseOthers = (pageTab) => {
+        chrome.tabs.update(pageTab.id, { active: true }, () => {
+          const updateErr = chrome.runtime.lastError;
+          if (updateErr) {
+            console.error('切換到 page.html 失敗:', updateErr);
+          }
+          const idsToClose =
+            win.tabs
+              ?.filter((tab) => tab.id !== pageTab.id)
+              .map((tab) => tab.id)
+              .filter((id) => typeof id === 'number') ?? [];
+          if (idsToClose.length) {
+            chrome.tabs.remove(idsToClose, () => {
+              const removeErr = chrome.runtime.lastError;
+              if (removeErr) {
+                console.error('關閉其他分頁失敗:', removeErr);
+              }
+              resolve();
+            });
+          } else {
+            resolve();
+          }
+        });
+      };
+
+      if (existingPageTab) {
+        activateAndCloseOthers(existingPageTab);
+        return;
+      }
+
+      chrome.tabs.create({ windowId: win.id, url: pageUrl, active: true }, (tab) => {
+        const createErr = chrome.runtime.lastError;
+        if (createErr || !tab) {
+          console.error('開啟 page.html 失敗:', createErr);
+          resolve();
+          return;
+        }
+        activateAndCloseOthers(tab);
+      });
+    });
+  });
+}
+
+function createNoteRow(listId, index, tab) {
+  const container = document.createElement('div');
+  container.className = 'note-row';
+
+  const noteButton = document.createElement('button');
+  noteButton.type = 'button';
+  noteButton.className = 'note-button';
+  noteButton.textContent = '備註';
+
+  const noteText = document.createElement('div');
+  noteText.className = 'tab-note';
+  noteText.textContent = tab.note || '';
+
+  if (!tab.note) {
+    noteText.classList.add('tab-note--empty');
+  }
+
+  noteButton.addEventListener('click', (event) => {
+    event.stopPropagation();
+    showNoteEditor(listId, index, tab, noteText);
+  });
+
+  container.appendChild(noteButton);
+  container.appendChild(noteText);
+  return container;
+}
+
+function showNoteEditor(listId, index, tab, noteTextEl) {
+  const existing = document.querySelector('.note-editor');
+  if (existing) existing.remove();
+
+  const editor = document.createElement('div');
+  editor.className = 'note-editor';
+
+  const textarea = document.createElement('textarea');
+  textarea.rows = 3;
+  textarea.className = 'note-editor-input';
+  textarea.value = tab.note || '';
+
+  const actions = document.createElement('div');
+  actions.className = 'note-editor-actions';
+
+  const confirmBtn = document.createElement('button');
+  confirmBtn.type = 'button';
+  confirmBtn.className = 'note-editor-confirm';
+  confirmBtn.textContent = '確定';
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'note-editor-cancel';
+  cancelBtn.textContent = '取消';
+
+  confirmBtn.addEventListener('click', async () => {
+    const newNote = textarea.value.trim();
+    try {
+      await updateTabNote(listId, index, newNote);
+      noteTextEl.textContent = newNote;
+      if (newNote) {
+        noteTextEl.classList.remove('tab-note--empty');
+      } else {
+        noteTextEl.classList.add('tab-note--empty');
+      }
+      editor.remove();
+    } catch (error) {
+      console.error('更新備註失敗:', error);
+      statusEl.textContent = '無法更新備註';
+    }
+  });
+
+  cancelBtn.addEventListener('click', () => editor.remove());
+
+  actions.appendChild(confirmBtn);
+  actions.appendChild(cancelBtn);
+  editor.appendChild(textarea);
+  editor.appendChild(actions);
+
+  document.body.appendChild(editor);
+  textarea.focus();
+}
+
+async function updateTabNote(listId, index, note) {
+  const response = await chrome.runtime.sendMessage({
+    type: 'update-tab-note',
+    listId,
+    index,
+    note,
+  });
+
+  if (response?.status === 'ok') {
+    allLists = response.allLists;
+    currentListId = response.list?.id ?? currentListId;
+    renderAllLists();
+  } else if (response) {
+    throw new Error(response.message || '更新備註失敗');
   }
 }
 
@@ -396,14 +686,44 @@ function renderTabsForList(list, isCurrentList = false) {
       item.addEventListener('dragenter', handleDragEnter);
       item.addEventListener('drop', (event) => handleDrop(event, list));
     }
+    const titleRow = document.createElement('div');
+    titleRow.className = 'tab-title-row';
+
+    if (isPageView) {
+      const pinButton = document.createElement('button');
+      pinButton.type = 'button';
+      pinButton.className = 'pin-button';
+      pinButton.setAttribute('aria-label', '釘選分頁');
+      pinButton.textContent = '📌';
+      if (tab.pinned) {
+        pinButton.classList.add('pin-button--active');
+      }
+      pinButton.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        try {
+          await togglePinForTab(listId, index, !tab.pinned);
+        } catch (error) {
+          console.error('更新釘選狀態失敗:', error);
+          statusEl.textContent = '無法更新釘選狀態';
+        }
+      });
+      titleRow.appendChild(pinButton);
+    }
+
     const title = document.createElement('span');
+    title.className = 'tab-title';
     title.textContent = `${index + 1}. ${tab.title || '未命名分頁'}`;
+    titleRow.appendChild(title);
     
     const urlContainer = document.createElement('div');
     urlContainer.className = 'url-container';
     
-    const url = document.createElement('small');
-    url.textContent = tab.url || '';
+    const urlLink = document.createElement('a');
+    urlLink.className = 'tab-url';
+    urlLink.href = tab.url || '#';
+    urlLink.target = '_blank';
+    urlLink.rel = 'noreferrer';
+    urlLink.textContent = tab.url || '';
     
     const copyButton = document.createElement('button');
     copyButton.className = 'copy-button';
@@ -432,7 +752,7 @@ function renderTabsForList(list, isCurrentList = false) {
       }
     });
     
-    urlContainer.appendChild(url);
+    urlContainer.appendChild(urlLink);
     urlContainer.appendChild(copyButton);
     
     // Add delete button for all lists
@@ -464,8 +784,15 @@ function renderTabsForList(list, isCurrentList = false) {
     
     urlContainer.appendChild(deleteButton);
     
-    item.appendChild(title);
+    item.appendChild(titleRow);
     item.appendChild(urlContainer);
+
+    if (isPageView) {
+      const noteRow = createNoteRow(listId, index, tab);
+      if (noteRow) {
+        item.appendChild(noteRow);
+      }
+    }
     tabsContainer.appendChild(item);
   });
   
@@ -1381,6 +1708,9 @@ async function createNewList() {
       currentListId = response.list.id;
       renderAllLists();
       statusEl.textContent = `已建立新清單：${response.list.name}`;
+      if (captureMode === 'close') {
+        await focusPageAndCloseOtherTabs();
+      }
     } else {
       statusEl.textContent = '建立失敗';
     }
@@ -1408,8 +1738,7 @@ async function fetchAllLists() {
   }
 }
 
-captureButton?.addEventListener('click', createNewList);
-
 document.addEventListener('DOMContentLoaded', () => {
+  setupCaptureModeControls();
   fetchAllLists();
 });

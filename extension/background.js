@@ -7,7 +7,12 @@ const stateInitialization = loadState().then((state) => {
   lists =
     state.lists?.map((list) => ({
       ...list,
-      sharedInfo: list.sharedInfo || null
+      sharedInfo: list.sharedInfo || null,
+      tabs: (list.tabs || []).map((tab) => ({
+        ...tab,
+        note: tab.note || '',
+        pinned: Boolean(tab.pinned)
+      }))
     })) ?? [];
   currentListId = state.currentListId;
 });
@@ -45,7 +50,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             id: tab.id,
             title: tab.title,
             url: tab.url,
-            pinned: Boolean(tab.pinned)
+            pinned: Boolean(tab.pinned),
+            note: ''
           }))
         };
 
@@ -161,7 +167,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
 
-      list.tabs = Array.isArray(reorderedTabs) ? reorderedTabs : list.tabs;
+      list.tabs = Array.isArray(reorderedTabs)
+        ? reorderedTabs.map((tab) => ({
+            ...tab,
+            note: tab.note || '',
+            pinned: Boolean(tab.pinned)
+          }))
+        : list.tabs;
 
       saveState()
         .then(() =>
@@ -194,6 +206,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         title: tab.title || '未命名分頁',
         url: tab.url,
         pinned: Boolean(tab.pinned),
+        note: tab.note || ''
       };
 
       list.tabs.push(newTab);
@@ -209,6 +222,34 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         .catch((error) => {
           console.error('Failed to persist new tab:', error);
           sendResponse({ status: 'error', message: '無法新增分頁' });
+        });
+    });
+    return true;
+  }
+
+  if (message?.type === 'update-tab-note') {
+    ensureState().then(() => {
+      const { listId, index, note } = message;
+      const list = lists.find((l) => l.id === listId);
+
+      if (!list || !Array.isArray(list.tabs) || index < 0 || index >= list.tabs.length) {
+        sendResponse({ status: 'error', message: 'Tab not found' });
+        return;
+      }
+
+      list.tabs[index].note = note || '';
+
+      saveState()
+        .then(() =>
+          sendResponse({
+            status: 'ok',
+            list,
+            allLists: lists
+          })
+        )
+        .catch((error) => {
+          console.error('Failed to persist tab note:', error);
+          sendResponse({ status: 'error', message: '無法更新備註' });
         });
     });
     return true;

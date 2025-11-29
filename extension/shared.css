@@ -22,6 +22,62 @@ header {
   flex-wrap: wrap;
 }
 
+.capture-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  position: relative;
+}
+
+.capture-mode-display {
+  font-size: 0.8rem;
+  opacity: 0.9;
+  margin-left: 6px;
+}
+
+.capture-main-label {
+  font-weight: 600;
+}
+
+.capture-options {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.2);
+  display: none;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0;
+  z-index: 20;
+}
+
+.capture-options.is-open {
+  display: flex;
+}
+
+.capture-option {
+  background: none;
+  border: none;
+  padding: 6px 14px;
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+  font-size: 0.85rem;
+  color: #0f172a;
+}
+
+.capture-option:hover {
+  background: #f1f5f9;
+}
+
+.capture-option[data-active='true'] {
+  font-weight: 600;
+  color: #1d4ed8;
+}
+
 h1 {
   font-size: 1.1rem;
   margin: 0;
@@ -278,6 +334,145 @@ button:disabled {
 .url-container small {
   flex: 1;
   min-width: 0;
+}
+
+.tab-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tab-title {
+  flex: 1;
+}
+
+.pin-button {
+  background: transparent;
+  border: 1px solid #cbd5e1;
+  color: #64748b;
+  padding: 2px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.85rem;
+  line-height: 1.2;
+  flex-shrink: 0;
+  transition: all 0.2s;
+}
+
+.pin-button--active {
+  background: #e0f2fe;
+  border-color: #38bdf8;
+  color: #0284c7;
+}
+
+.pin-button:hover {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+}
+
+.tab-url {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.75rem;
+  word-break: break-all;
+  color: #2563eb;
+  text-decoration: none;
+}
+
+.tab-url:hover {
+  text-decoration: underline;
+}
+
+.note-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.note-button {
+  background: transparent;
+  border: 1px solid #cbd5e1;
+  color: #64748b;
+  padding: 2px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.75rem;
+  flex-shrink: 0;
+}
+
+.note-button:hover {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+}
+
+.tab-note {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.8rem;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab-note--empty {
+  color: #cbd5e1;
+}
+
+.note-editor {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: #fff;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 20px 60px rgba(15, 23, 42, 0.3);
+  padding: 12px;
+  width: min(360px, 90vw);
+  z-index: 100;
+}
+
+.note-editor-input {
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  padding: 8px 10px;
+  resize: none;
+  font-size: 0.9rem;
+}
+
+.note-editor-input:focus {
+  border-color: #2563eb;
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
+}
+
+.note-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.note-editor-actions button {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: none;
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.note-editor-confirm {
+  background: #2563eb;
+  color: #fff;
+}
+
+.note-editor-cancel {
+  background: #e5e7eb;
+  color: #0f172a;
 }
 
 .copy-button {
