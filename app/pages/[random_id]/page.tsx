@@ -312,6 +312,11 @@ export default function ListViewPage() {
                 >
                   {item.url}
                 </a>
+                {item.note && item.note.trim() && (
+                  <div className={styles.websiteNote}>
+                    {item.note}
+                  </div>
+                )}
               </li>
             ))}
           </ul>

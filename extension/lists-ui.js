@@ -678,6 +678,7 @@ async function updateSharedList(listId, resultEl, button) {
     .map((tab) => ({
       title: tab.title || '未命名分頁',
       url: tab.url,
+      note: tab.note || '', // 包含備註
     }));
 
   if (!websiteList.length) {
@@ -1847,6 +1848,7 @@ async function publishListFor(listId, publishOptions, resultEl, button) {
     .map((tab) => ({
       title: tab.title || '未命名分頁',
       url: tab.url,
+      note: tab.note || '', // 包含備註
     }));
 
   if (!websiteList.length) {

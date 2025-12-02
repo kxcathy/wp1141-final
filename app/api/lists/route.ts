@@ -52,6 +52,16 @@ export async function POST(request: NextRequest) {
           { status: 400 }
         );
       }
+      // note 欄位為可選，但如果提供則驗證長度
+      if (item.note !== undefined && item.note !== null && item.note.length > 500) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: '備註長度不可超過 500 個字元',
+          } as CreateListResponse,
+          { status: 400 }
+        );
+      }
     }
 
     // 如果提供了自訂 ID，檢查是否已存在

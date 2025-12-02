@@ -2,6 +2,7 @@
 export interface WebsiteItem {
   title: string;
   url: string;
+  note?: string; // 備註（可選）
 }
 
 // 分享清單類型

@@ -27,6 +27,13 @@ const WebsiteItemSchema = new Schema<WebsiteItem>({
       message: '請輸入有效的網址',
     },
   },
+  note: {
+    type: String,
+    required: false,
+    trim: true,
+    maxlength: [500, '備註長度不可超過 500 個字元'],
+    default: '',
+  },
 }, { _id: false });
 
 // 定義 SharedList Schema
