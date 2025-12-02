@@ -17,6 +17,9 @@ export default function ListViewPage() {
   const [currentTime, setCurrentTime] = useState(new Date()); // 用於自動更新剩餘時間
   const [isExpired, setIsExpired] = useState(false); // 清單是否已過期
   const [isDeleted, setIsDeleted] = useState(false); // 清單是否已被刪除
+  const [isOpeningTabs, setIsOpeningTabs] = useState(false); // 是否正在開啟分頁
+  const [openTabsMessage, setOpenTabsMessage] = useState(''); // 開啟分頁的狀態訊息
+  const [extensionAvailable, setExtensionAvailable] = useState<boolean | null>(null); // Extension 是否可用（null = 未檢測）
 
   // 偵測是否為 Chrome 瀏覽器
   useEffect(() => {
@@ -26,6 +29,51 @@ export default function ListViewPage() {
       setIsChrome(!!chrome || userAgent.includes('Chrome'));
     }
   }, []);
+
+  // 檢測 Extension 是否可用
+  const checkExtensionAvailable = useCallback(async (): Promise<boolean> => {
+    if (typeof window === 'undefined') return false;
+    
+    const chrome = (window as any).chrome;
+    if (!chrome || !chrome.runtime) {
+      return false;
+    }
+
+    // 檢查 chrome.runtime 是否存在
+    // 注意：在網頁中無法直接檢查 Extension 是否已安裝
+    // 但我們可以透過嘗試發送訊息來檢測
+    // 如果 Extension 不存在或未註冊 externally_connectable，chrome.runtime.lastError 會被設置
+    try {
+      return new Promise((resolve) => {
+        // 發送一個測試訊息來檢測 Extension 是否可用
+        // 使用一個不存在的訊息類型，如果 Extension 存在，它會回傳錯誤但不會設置 lastError
+        // 如果 Extension 不存在，chrome.runtime.lastError 會被設置
+        chrome.runtime.sendMessage(
+          { type: '__test_extension_available__' },
+          (response: any) => {
+            // 如果 Extension 不存在或未註冊 externally_connectable，lastError 會被設置
+            if (chrome.runtime.lastError) {
+              resolve(false);
+            } else {
+              // Extension 存在（即使回傳錯誤也代表 Extension 存在且可通訊）
+              resolve(true);
+            }
+          }
+        );
+      });
+    } catch (err) {
+      return false;
+    }
+  }, []);
+
+  // 初始化時檢測 Extension 是否可用
+  useEffect(() => {
+    if (isChrome) {
+      checkExtensionAvailable().then((available) => {
+        setExtensionAvailable(available);
+      });
+    }
+  }, [isChrome, checkExtensionAvailable]);
 
   // 檢查清單狀態的函數
   const checkListStatus = useCallback(async (showLoading = false) => {
@@ -133,28 +181,73 @@ export default function ListViewPage() {
   }, [randomId, loading, isDeleted, checkListStatus]);
 
   // 一鍵開啟所有分頁（僅 Chrome）
-  const handleOpenAllTabs = () => {
-    if (!list || !isChrome) return;
+  const handleOpenAllTabs = async () => {
+    if (!list || !isChrome || isOpeningTabs) return;
 
-    // 檢查是否在 Extension 環境中
-    if (typeof (window as any).chrome !== 'undefined' && (window as any).chrome.tabs) {
-      // 在 Extension 環境中，使用 chrome.tabs.create
-      list.websiteList.forEach((item) => {
-        (window as any).chrome.tabs.create({ url: item.url });
-      });
-    } else {
-      // 在一般網頁環境中，使用 window.open
-      list.websiteList.forEach((item, index) => {
-        // 第一個分頁替換當前頁面，其他在新分頁開啟
-        if (index === 0) {
-          window.open(item.url, '_blank');
-        } else {
-          // 延遲開啟以避免被瀏覽器阻擋
-          setTimeout(() => {
-            window.open(item.url, '_blank');
-          }, index * 100);
+    // 檢查是否有有效的網站列表
+    if (!list.websiteList || list.websiteList.length === 0) {
+      setOpenTabsMessage('清單中沒有網站');
+      setTimeout(() => setOpenTabsMessage(''), 3000);
+      return;
+    }
+
+    setIsOpeningTabs(true);
+    setOpenTabsMessage('');
+
+    // 檢查 Extension 是否可用
+    const extensionAvailableNow = extensionAvailable ?? await checkExtensionAvailable();
+
+    if (extensionAvailableNow) {
+      // 透過 Extension API 開啟分頁
+      try {
+        const chrome = (window as any).chrome;
+        const urls = list.websiteList
+          .map((item) => item.url)
+          .filter((url) => url && url.trim());
+
+        if (urls.length === 0) {
+          setOpenTabsMessage('沒有有效的 URL');
+          setIsOpeningTabs(false);
+          setTimeout(() => setOpenTabsMessage(''), 3000);
+          return;
         }
-      });
+
+        chrome.runtime.sendMessage(
+          {
+            type: 'open-tabs-from-web',
+            urls: urls,
+            openInNewWindow: false
+          },
+          (response: any) => {
+            setIsOpeningTabs(false);
+            
+            if (chrome.runtime.lastError) {
+              // Extension 通訊失敗
+              setOpenTabsMessage(`無法連接到 Extension: ${chrome.runtime.lastError.message}`);
+              setTimeout(() => setOpenTabsMessage(''), 5000);
+            } else if (response && response.status === 'ok') {
+              // 成功開啟
+              const count = response.count || urls.length;
+              setOpenTabsMessage(`✅ 已開啟 ${count} 個分頁`);
+              setTimeout(() => setOpenTabsMessage(''), 3000);
+            } else {
+              // Extension 回傳錯誤
+              const errorMsg = response?.error || '未知錯誤';
+              setOpenTabsMessage(`❌ 開啟失敗: ${errorMsg}`);
+              setTimeout(() => setOpenTabsMessage(''), 5000);
+            }
+          }
+        );
+      } catch (err: any) {
+        setIsOpeningTabs(false);
+        setOpenTabsMessage(`❌ 發生錯誤: ${err.message || '未知錯誤'}`);
+        setTimeout(() => setOpenTabsMessage(''), 5000);
+      }
+    } else {
+      // Extension 未安裝或不可用
+      setIsOpeningTabs(false);
+      setOpenTabsMessage('⚠️ 此功能需要安裝 Tab Organizer Extension');
+      setTimeout(() => setOpenTabsMessage(''), 5000);
     }
   };
 
@@ -286,9 +379,27 @@ export default function ListViewPage() {
         {/* 操作按鈕 */}
         {isChrome && list.websiteList.length > 0 && (
           <div className={styles.actions}>
-            <button onClick={handleOpenAllTabs} className={styles.openAllButton}>
-              🚀 一鍵開啟所有分頁
+            <button 
+              onClick={handleOpenAllTabs} 
+              className={styles.openAllButton}
+              disabled={isOpeningTabs || extensionAvailable === false}
+            >
+              {isOpeningTabs ? '⏳ 正在開啟分頁...' : '🚀 一鍵開啟所有分頁'}
             </button>
+            {openTabsMessage && (
+              <div className={`${styles.openTabsMessage} ${
+                openTabsMessage.startsWith('✅') ? styles.success : 
+                openTabsMessage.startsWith('❌') ? styles.error : 
+                styles.warning
+              }`}>
+                {openTabsMessage}
+              </div>
+            )}
+            {extensionAvailable === false && !openTabsMessage && (
+              <div className={`${styles.openTabsMessage} ${styles.warning}`}>
+                ⚠️ 此功能需要安裝 Tab Organizer Extension
+              </div>
+            )}
           </div>
         )}
 
