@@ -212,6 +212,8 @@ export default function ListViewPage() {
           return;
         }
 
+        console.log('[handleOpenAllTabs] 準備發送訊息，URL 數量:', urls.length, urls);
+        
         chrome.runtime.sendMessage(
           {
             type: 'open-tabs-from-web',
@@ -219,20 +221,26 @@ export default function ListViewPage() {
             openInNewWindow: false
           },
           (response: any) => {
+            console.log('[handleOpenAllTabs] 收到回應:', response);
+            console.log('[handleOpenAllTabs] chrome.runtime.lastError:', chrome.runtime.lastError);
+            
             setIsOpeningTabs(false);
             
             if (chrome.runtime.lastError) {
               // Extension 通訊失敗
+              console.error('[handleOpenAllTabs] Extension 通訊失敗:', chrome.runtime.lastError);
               setOpenTabsMessage(`無法連接到 Extension: ${chrome.runtime.lastError.message}`);
               setTimeout(() => setOpenTabsMessage(''), 5000);
             } else if (response && response.status === 'ok') {
               // 成功開啟
               const count = response.count || urls.length;
+              console.log('[handleOpenAllTabs] 成功開啟', count, '個分頁');
               setOpenTabsMessage(`✅ 已開啟 ${count} 個分頁`);
               setTimeout(() => setOpenTabsMessage(''), 3000);
             } else {
               // Extension 回傳錯誤
               const errorMsg = response?.error || '未知錯誤';
+              console.error('[handleOpenAllTabs] Extension 回傳錯誤:', errorMsg);
               setOpenTabsMessage(`❌ 開啟失敗: ${errorMsg}`);
               setTimeout(() => setOpenTabsMessage(''), 5000);
             }

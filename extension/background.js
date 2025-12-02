@@ -607,13 +607,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   // 從網頁開啟多個分頁
   if (message?.type === 'open-tabs-from-web') {
-    ensureState().then(async () => {
+    // 使用 Promise 包裝整個處理流程，確保 sendResponse 能正確傳遞
+    (async () => {
+      let responseSent = false;
+      const safeSendResponse = (response) => {
+        if (!responseSent) {
+          responseSent = true;
+          sendResponse(response);
+        }
+      };
+
       try {
+        await ensureState();
+        
         const { urls, openInNewWindow } = message;
+        
+        console.log('[open-tabs-from-web] 收到請求:', { urlsCount: urls?.length, openInNewWindow });
         
         // 驗證 urls 參數
         if (!Array.isArray(urls) || urls.length === 0) {
-          sendResponse({ status: 'error', error: '無效的 URL 陣列' });
+          safeSendResponse({ status: 'error', error: '無效的 URL 陣列' });
           return;
         }
 
@@ -631,8 +644,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
         });
 
+        console.log('[open-tabs-from-web] 有效 URL 數量:', validUrls.length);
+
         if (validUrls.length === 0) {
-          sendResponse({ status: 'error', error: '沒有有效的 URL' });
+          safeSendResponse({ status: 'error', error: '沒有有效的 URL' });
           return;
         }
 
@@ -643,53 +658,66 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           chrome.windows.create({ url: validUrls }, (win) => {
             const err = chrome.runtime.lastError;
             if (err) {
-              sendResponse({ status: 'error', error: `無法建立新視窗: ${err.message}` });
+              safeSendResponse({ status: 'error', error: `無法建立新視窗: ${err.message}` });
               return;
             }
             openedCount = validUrls.length;
-            sendResponse({ status: 'ok', count: openedCount });
+            console.log('[open-tabs-from-web] 在新視窗開啟了', openedCount, '個分頁');
+            safeSendResponse({ status: 'ok', count: openedCount });
           });
         } else {
           // 在目前視窗開啟分頁（背景分頁）
-          chrome.windows.getCurrent({ populate: false }, (win) => {
-            const err = chrome.runtime.lastError;
-            if (err) {
-              sendResponse({ status: 'error', error: `無法取得目前視窗: ${err.message}` });
-              return;
-            }
+          try {
+            const win = await new Promise((resolve, reject) => {
+              chrome.windows.getCurrent({ populate: false }, (win) => {
+                const err = chrome.runtime.lastError;
+                if (err) {
+                  reject(new Error(`無法取得目前視窗: ${err.message}`));
+                  return;
+                }
+                resolve(win);
+              });
+            });
+
+            console.log('[open-tabs-from-web] 開始逐個建立分頁，目標視窗 ID:', win.id);
 
             // 逐個建立分頁
-            (async () => {
-              try {
-                for (const url of validUrls) {
-                  await new Promise((tabResolve, tabReject) => {
-                    chrome.tabs.create({ windowId: win.id, url, active: false }, (tab) => {
-                      const tabErr = chrome.runtime.lastError;
-                      if (tabErr) {
-                        tabReject(tabErr);
-                        return;
-                      }
-                      openedCount++;
-                      tabResolve(tab);
-                    });
-                  });
-                }
-                sendResponse({ status: 'ok', count: openedCount });
-              } catch (tabError) {
-                sendResponse({ 
-                  status: 'error', 
-                  error: `開啟分頁時發生錯誤: ${tabError.message}`,
-                  count: openedCount // 回傳已成功開啟的數量
+            for (let i = 0; i < validUrls.length; i++) {
+              const url = validUrls[i];
+              console.log(`[open-tabs-from-web] 正在建立分頁 ${i + 1}/${validUrls.length}:`, url);
+              
+              await new Promise((tabResolve, tabReject) => {
+                chrome.tabs.create({ windowId: win.id, url, active: false }, (tab) => {
+                  const tabErr = chrome.runtime.lastError;
+                  if (tabErr) {
+                    console.error(`[open-tabs-from-web] 建立分頁失敗:`, tabErr);
+                    tabReject(new Error(`無法建立分頁: ${tabErr.message}`));
+                    return;
+                  }
+                  openedCount++;
+                  console.log(`[open-tabs-from-web] 成功建立分頁 ${openedCount}/${validUrls.length}`);
+                  tabResolve(tab);
                 });
-              }
-            })();
-          });
+              });
+            }
+            
+            console.log('[open-tabs-from-web] 所有分頁建立完成，共', openedCount, '個');
+            safeSendResponse({ status: 'ok', count: openedCount });
+          } catch (tabError) {
+            console.error('[open-tabs-from-web] 發生錯誤:', tabError);
+            safeSendResponse({ 
+              status: 'error', 
+              error: `開啟分頁時發生錯誤: ${tabError.message}`,
+              count: openedCount // 回傳已成功開啟的數量
+            });
+          }
         }
       } catch (error) {
-        console.error('Failed to open tabs from web:', error);
-        sendResponse({ status: 'error', error: `處理請求時發生錯誤: ${error.message}` });
+        console.error('[open-tabs-from-web] 處理請求時發生錯誤:', error);
+        safeSendResponse({ status: 'error', error: `處理請求時發生錯誤: ${error.message}` });
       }
-    });
+    })();
+    
     return true; // 保持訊息通道開啟以支援非同步回應
   }
 });
