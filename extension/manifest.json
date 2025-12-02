@@ -24,6 +24,16 @@
   "permissions": ["tabs", "storage", "windows", "contextMenus", "bookmarks"],
   "host_permissions": ["<all_urls>"],
   "options_page": "options.html",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://wp1141-final.vercel.app/*",
+        "http://localhost:3000/*"
+      ],
+      "js": ["content-script.js"],
+      "run_at": "document_end"
+    }
+  ],
   "externally_connectable": {
     "matches": [
       "https://wp1141-final.vercel.app/*",
