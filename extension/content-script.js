@@ -11,6 +11,18 @@
       return;
     }
 
+    // 處理檢查 Extension 是否準備好的請求
+    if (event.data && event.data.type === 'TAB_ORGANIZER_CHECK_READY') {
+      // 回應 Extension 已準備好
+      window.postMessage(
+        {
+          type: 'TAB_ORGANIZER_READY'
+        },
+        window.location.origin
+      );
+      return;
+    }
+
     // 只處理特定類型的消息
     if (event.data && event.data.type === 'TAB_ORGANIZER_OPEN_TABS') {
       const { urls, openInNewWindow } = event.data;
@@ -37,12 +49,22 @@
     }
   });
 
-  // 通知網頁 Extension 已準備好
-  window.postMessage(
-    {
-      type: 'TAB_ORGANIZER_READY'
-    },
-    window.location.origin
-  );
+  // 通知網頁 Extension 已準備好（在 DOM 載入完成後發送）
+  const sendReadyMessage = () => {
+    window.postMessage(
+      {
+        type: 'TAB_ORGANIZER_READY'
+      },
+      window.location.origin
+    );
+  };
+
+  // 如果 DOM 已經載入完成，立即發送；否則等待 DOMContentLoaded
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', sendReadyMessage);
+  } else {
+    // DOM 已經載入完成，立即發送
+    sendReadyMessage();
+  }
 })();
 

@@ -35,12 +35,15 @@ export default function ListViewPage() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
+    let readyReceived = false;
+
     const handleMessage = (event: MessageEvent) => {
       // 只處理來自同源的消息
       if (event.origin !== window.location.origin) return;
 
       if (event.data && event.data.type === 'TAB_ORGANIZER_READY') {
         console.log('[page] Extension content script 已準備好');
+        readyReceived = true;
         setExtensionReady(true);
         setExtensionAvailable(true);
       } else if (event.data && event.data.type === 'TAB_ORGANIZER_RESPONSE') {
@@ -61,19 +64,31 @@ export default function ListViewPage() {
 
     window.addEventListener('message', handleMessage);
     
-    // 設置超時，如果 2 秒內沒有收到 READY 消息，視為 Extension 未安裝
+    // 主動請求 Extension 狀態（如果 Extension 已經載入，它會立即回應）
+    // 發送一個測試消息來觸發 Extension 回應
+    const requestReady = () => {
+      window.postMessage(
+        { type: 'TAB_ORGANIZER_CHECK_READY' },
+        window.location.origin
+      );
+    };
+    
+    // 立即請求一次
+    requestReady();
+    
+    // 設置超時，如果 3 秒內沒有收到 READY 消息，視為 Extension 未安裝
     const timeout = setTimeout(() => {
-      if (!extensionReady) {
-        console.log('[page] Extension 未在 2 秒內回應，視為未安裝');
+      if (!readyReceived) {
+        console.log('[page] Extension 未在 3 秒內回應，視為未安裝');
         setExtensionAvailable(false);
       }
-    }, 2000);
+    }, 3000);
 
     return () => {
       window.removeEventListener('message', handleMessage);
       clearTimeout(timeout);
     };
-  }, [extensionReady]);
+  }, []); // 移除 extensionReady 依賴，只在組件掛載時執行一次
 
   // 檢查清單狀態的函數
   const checkListStatus = useCallback(async (showLoading = false) => {
@@ -195,7 +210,9 @@ export default function ListViewPage() {
     setOpenTabsMessage('');
 
     // 檢查 Extension 是否可用
-    if (!extensionReady && extensionAvailable === false) {
+    // 如果 extensionAvailable 明確為 false，才顯示錯誤
+    // 如果為 null（未檢測）或 true，允許嘗試
+    if (extensionAvailable === false) {
       setIsOpeningTabs(false);
       setOpenTabsMessage('⚠️ 此功能需要安裝 Tab Organizer Extension');
       setTimeout(() => setOpenTabsMessage(''), 5000);
