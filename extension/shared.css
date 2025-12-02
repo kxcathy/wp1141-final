@@ -1190,3 +1190,74 @@ body[data-view="page"] .tabs-container li.drag-over {
   outline: 2px dashed #2563eb;
   outline-offset: -4px;
 }
+
+/* 合併清單彈出視窗樣式 */
+.merge-list-modal {
+  background: #fff;
+  border-radius: 12px;
+  padding: 24px;
+  max-width: 500px;
+  width: 100%;
+  max-height: 80vh;
+  overflow-y: auto;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+}
+
+.modal-description {
+  margin-bottom: 16px;
+  padding: 8px 12px;
+  background: #eff6ff;
+  border-radius: 6px;
+  color: #1e40af;
+  font-size: 0.95rem;
+  font-weight: 500;
+}
+
+.merge-list-options {
+  margin-bottom: 20px;
+  max-height: 300px;
+  overflow-y: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 8px;
+}
+
+.merge-list-item {
+  padding: 12px;
+  margin-bottom: 6px;
+  border: 2px solid #e2e8f0;
+  border-radius: 6px;
+  background: #f8fafc;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.merge-list-item:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.merge-list-item.selected {
+  background: #dbeafe;
+  border-color: #2563eb;
+}
+
+.merge-list-item-name {
+  font-weight: 600;
+  color: #0f172a;
+  margin-bottom: 4px;
+  font-size: 0.95rem;
+}
+
+.merge-list-item.selected .merge-list-item-name {
+  color: #1e40af;
+}
+
+.merge-list-item-info {
+  font-size: 0.85rem;
+  color: #64748b;
+}
+
+.merge-list-item.selected .merge-list-item-info {
+  color: #475569;
+}

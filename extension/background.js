@@ -6,6 +6,27 @@ let currentListId = null;
 // 暫存清單的特殊 ID
 const STASH_LIST_ID = '__stash__';
 
+// URL 標準化：統一格式以便比較
+function normalizeUrl(url) {
+  if (!url) return '';
+  
+  try {
+    const urlObj = new URL(url);
+    // 移除 trailing slash（除了根路徑）
+    let pathname = urlObj.pathname;
+    if (pathname.length > 1 && pathname.endsWith('/')) {
+      pathname = pathname.slice(0, -1);
+    }
+    
+    // 重建 URL（不包含 hash 和部分 query，但保留基本結構）
+    // 為了更精確的匹配，我們保留完整的 URL
+    return urlObj.href;
+  } catch (e) {
+    // 如果不是有效的 URL，返回原始字串（小寫）
+    return url.toLowerCase().trim();
+  }
+}
+
 // 建立暫存清單
 function createStashList() {
   return {
@@ -239,6 +260,177 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           console.error('Failed to persist delete list:', error);
           sendResponse({ status: 'error', message: '無法刪除清單' });
         });
+    });
+    return true;
+  }
+
+  if (message?.type === 'merge-lists') {
+    ensureState().then(async () => {
+      try {
+        const { sourceListId, targetListId, mergeDirection } = message;
+        
+        // 防止合併暫存清單
+        if (sourceListId === STASH_LIST_ID || targetListId === STASH_LIST_ID) {
+          sendResponse({ status: 'error', message: '無法合併暫存清單' });
+          return;
+        }
+        
+        // 取得兩個清單
+        const sourceList = lists.find((l) => l.id === sourceListId);
+        const targetList = lists.find((l) => l.id === targetListId);
+        
+        if (!sourceList) {
+          sendResponse({ status: 'error', message: '找不到來源清單' });
+          return;
+        }
+        
+        if (!targetList) {
+          sendResponse({ status: 'error', message: '找不到目標清單' });
+          return;
+        }
+        
+        // 確保 tabs 陣列存在
+        const sourceTabs = sourceList.tabs || [];
+        const targetTabs = targetList.tabs || [];
+        
+        if (sourceTabs.length === 0) {
+          sendResponse({ status: 'error', message: '來源清單為空，無法合併' });
+          return;
+        }
+        
+        // 根據合併方向決定合併邏輯
+        let mergedTabs = [];
+        let listToDelete = null;
+        
+        if (mergeDirection === 'merge-to-target') {
+          // 合併過去：將來源清單的分頁合併到目標清單
+          // 先加入目標清單的分頁，再加入來源清單的分頁
+          mergedTabs = [...targetTabs];
+          
+          // 建立目標清單的 URL 集合（用於去重）
+          const targetUrlSet = new Set();
+          targetTabs.forEach((tab) => {
+            if (tab.url) {
+              targetUrlSet.add(normalizeUrl(tab.url));
+            }
+          });
+          
+          // 加入來源清單的分頁（去重）
+          sourceTabs.forEach((tab) => {
+            if (tab.url) {
+              const normalizedUrl = normalizeUrl(tab.url);
+              if (!targetUrlSet.has(normalizedUrl)) {
+                mergedTabs.push({
+                  ...tab,
+                  note: tab.note || '',
+                  pinned: Boolean(tab.pinned)
+                });
+                targetUrlSet.add(normalizedUrl);
+              }
+            } else {
+              // 沒有 URL 的分頁也加入
+              mergedTabs.push({
+                ...tab,
+                note: tab.note || '',
+                pinned: Boolean(tab.pinned)
+              });
+            }
+          });
+          
+          // 更新目標清單
+          targetList.tabs = mergedTabs;
+          listToDelete = sourceListId;
+        } else if (mergeDirection === 'merge-to-source') {
+          // 合併回來：將目標清單的分頁合併到來源清單
+          // 先加入來源清單的分頁，再加入目標清單的分頁
+          mergedTabs = [...sourceTabs];
+          
+          // 建立來源清單的 URL 集合（用於去重）
+          const sourceUrlSet = new Set();
+          sourceTabs.forEach((tab) => {
+            if (tab.url) {
+              sourceUrlSet.add(normalizeUrl(tab.url));
+            }
+          });
+          
+          // 加入目標清單的分頁（去重）
+          targetTabs.forEach((tab) => {
+            if (tab.url) {
+              const normalizedUrl = normalizeUrl(tab.url);
+              if (!sourceUrlSet.has(normalizedUrl)) {
+                mergedTabs.push({
+                  ...tab,
+                  note: tab.note || '',
+                  pinned: Boolean(tab.pinned)
+                });
+                sourceUrlSet.add(normalizedUrl);
+              }
+            } else {
+              // 沒有 URL 的分頁也加入
+              mergedTabs.push({
+                ...tab,
+                note: tab.note || '',
+                pinned: Boolean(tab.pinned)
+              });
+            }
+          });
+          
+          // 更新來源清單
+          sourceList.tabs = mergedTabs;
+          listToDelete = targetListId;
+        } else {
+          sendResponse({ status: 'error', message: '無效的合併方向' });
+          return;
+        }
+        
+        // 對合併後的分頁進行排序：釘選的分頁在最前面
+        const pinnedTabs = [];
+        const unpinnedTabs = [];
+        
+        mergedTabs.forEach((tab) => {
+          if (tab.pinned) {
+            pinnedTabs.push(tab);
+          } else {
+            unpinnedTabs.push(tab);
+          }
+        });
+        
+        // 重新組合：釘選的分頁在前，未釘選的分頁在後
+        const sortedTabs = [...pinnedTabs, ...unpinnedTabs];
+        
+        // 更新對應清單的分頁順序
+        if (mergeDirection === 'merge-to-target') {
+          targetList.tabs = sortedTabs;
+        } else {
+          sourceList.tabs = sortedTabs;
+        }
+        
+        // 刪除對應的清單
+        if (listToDelete) {
+          const deleteIndex = lists.findIndex((l) => l.id === listToDelete);
+          if (deleteIndex !== -1) {
+            lists.splice(deleteIndex, 1);
+            // 如果刪除的是當前清單，更新 currentListId
+            if (currentListId === listToDelete) {
+              currentListId = lists[0]?.id ?? null;
+            }
+          }
+        }
+        
+        // 儲存狀態
+        await saveState();
+        
+        sendResponse({
+          status: 'ok',
+          lists,
+          currentListId,
+          mergedCount: mergedTabs.length,
+          deletedListId: listToDelete
+        });
+      } catch (error) {
+        console.error('Failed to merge lists:', error);
+        sendResponse({ status: 'error', message: '合併清單失敗' });
+      }
     });
     return true;
   }

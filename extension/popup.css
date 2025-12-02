@@ -170,6 +170,26 @@ button:disabled {
   background: #fca5a5;
 }
 
+.merge-list-button {
+  border: 1px solid #bfdbfe;
+  background: #dbeafe;
+  color: #1e40af;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 600;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.merge-list-button:hover {
+  background: #bfdbfe;
+  border-color: #93c5fd;
+}
+
+.merge-list-button:active {
+  background: #93c5fd;
+}
+
 .collapse-button {
   background: transparent;
   border: 1px solid #cbd5e1;

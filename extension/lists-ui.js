@@ -1255,6 +1255,252 @@ function createRemoveDuplicatesButton(list, listSection) {
   return button;
 }
 
+// 建立「合併清單」按鈕
+function createMergeListButton(list, listSection) {
+  // 暫存清單不顯示合併按鈕
+  if (isStashList(list)) {
+    return document.createElement('div'); // 返回空元素以保持佈局
+  }
+  
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'merge-list-button';
+  button.textContent = '合併清單';
+  button.title = '將此清單與其他清單合併';
+  
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    showMergeListModal(list.id);
+  });
+  
+  return button;
+}
+
+// 顯示合併清單彈出視窗
+function showMergeListModal(sourceListId) {
+  // 如果已經有彈出視窗，先移除
+  const existingModal = document.querySelector('.merge-list-modal');
+  if (existingModal) {
+    existingModal.closest('.modal-overlay')?.remove();
+  }
+
+  // 取得來源清單
+  const sourceList = allLists.find((l) => l.id === sourceListId);
+  if (!sourceList) {
+    statusEl.textContent = '找不到來源清單';
+    return;
+  }
+
+  // 檢查來源清單是否有分頁
+  if (!sourceList.tabs || sourceList.tabs.length === 0) {
+    statusEl.textContent = '來源清單為空，無法合併';
+    return;
+  }
+
+  // 過濾出可合併的清單（排除暫存清單和來源清單本身）
+  const availableLists = allLists.filter((list) => {
+    return !isStashList(list) && list.id !== sourceListId;
+  });
+
+  if (availableLists.length === 0) {
+    statusEl.textContent = '沒有可合併的清單';
+    return;
+  }
+
+  // 建立遮罩層
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  
+  // 建立彈出視窗
+  const modal = document.createElement('div');
+  modal.className = 'merge-list-modal';
+  
+  // 標題
+  const title = document.createElement('h3');
+  title.className = 'modal-title';
+  title.textContent = '選擇要合併的清單';
+  modal.appendChild(title);
+  
+  // 說明文字
+  const description = document.createElement('div');
+  description.className = 'modal-description';
+  description.textContent = `將「${sourceList.name || '未命名清單'}」與以下清單合併：`;
+  modal.appendChild(description);
+  
+  // 清單選項容器
+  const listsContainer = document.createElement('div');
+  listsContainer.className = 'merge-list-options';
+  
+  let selectedTargetId = null;
+  
+  // 操作按鈕容器（先建立按鈕，以便在事件處理器中引用）
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+  
+  const mergeToTargetButton = document.createElement('button');
+  mergeToTargetButton.type = 'button';
+  mergeToTargetButton.className = 'modal-button modal-button-primary';
+  mergeToTargetButton.textContent = '合併過去';
+  mergeToTargetButton.title = '將此清單的分頁合併到選中的清單';
+  mergeToTargetButton.disabled = true;
+  mergeToTargetButton.addEventListener('click', async () => {
+    if (!selectedTargetId) {
+      statusEl.textContent = '請先選擇要合併的清單';
+      return;
+    }
+    closeModal();
+    await handleMergeLists(sourceListId, selectedTargetId, 'merge-to-target');
+  });
+  
+  const mergeToSourceButton = document.createElement('button');
+  mergeToSourceButton.type = 'button';
+  mergeToSourceButton.className = 'modal-button modal-button-secondary';
+  mergeToSourceButton.textContent = '合併回來';
+  mergeToSourceButton.title = '將選中清單的分頁合併到此清單';
+  mergeToSourceButton.disabled = true;
+  mergeToSourceButton.addEventListener('click', async () => {
+    if (!selectedTargetId) {
+      statusEl.textContent = '請先選擇要合併的清單';
+      return;
+    }
+    closeModal();
+    await handleMergeLists(sourceListId, selectedTargetId, 'merge-to-source');
+  });
+  
+  const cancelButton = document.createElement('button');
+  cancelButton.type = 'button';
+  cancelButton.className = 'modal-button modal-button-cancel';
+  cancelButton.textContent = '取消';
+  
+  // 顯示每個可合併的清單
+  availableLists.forEach((list) => {
+    const listItem = document.createElement('div');
+    listItem.className = 'merge-list-item';
+    listItem.dataset.listId = list.id;
+    
+    const listName = document.createElement('div');
+    listName.className = 'merge-list-item-name';
+    listName.textContent = list.name || '未命名清單';
+    listItem.appendChild(listName);
+    
+    const listInfo = document.createElement('div');
+    listInfo.className = 'merge-list-item-info';
+    const tabCount = list.tabs ? list.tabs.length : 0;
+    listInfo.textContent = `${tabCount} 個分頁`;
+    listItem.appendChild(listInfo);
+    
+    // 點擊選擇清單
+    listItem.addEventListener('click', () => {
+      // 移除其他項目的選中狀態
+      listsContainer.querySelectorAll('.merge-list-item').forEach((item) => {
+        item.classList.remove('selected');
+      });
+      // 標記當前選中
+      listItem.classList.add('selected');
+      selectedTargetId = list.id;
+      
+      // 啟用合併按鈕
+      mergeToTargetButton.disabled = false;
+      mergeToSourceButton.disabled = false;
+    });
+    
+    listsContainer.appendChild(listItem);
+  });
+  
+  modal.appendChild(listsContainer);
+  
+  // 設定取消按鈕的事件處理器
+  cancelButton.addEventListener('click', () => {
+    closeModal();
+  });
+  
+  actions.appendChild(mergeToTargetButton);
+  actions.appendChild(mergeToSourceButton);
+  actions.appendChild(cancelButton);
+  modal.appendChild(actions);
+  
+  // 關閉彈出視窗的函數
+  const closeModal = () => {
+    overlay.remove();
+    modal.remove();
+    document.removeEventListener('keydown', handleEscKey);
+  };
+  
+  // 點擊遮罩層關閉
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) {
+      closeModal();
+    }
+  });
+  
+  // ESC 鍵關閉
+  const handleEscKey = (e) => {
+    if (e.key === 'Escape') {
+      closeModal();
+    }
+  };
+  document.addEventListener('keydown', handleEscKey);
+  
+  // 添加到頁面
+  overlay.appendChild(modal);
+  document.body.appendChild(overlay);
+}
+
+// 處理合併清單的邏輯
+async function handleMergeLists(sourceListId, targetListId, mergeDirection) {
+  // 取得來源和目標清單資訊（用於顯示訊息）
+  const sourceList = allLists.find((l) => l.id === sourceListId);
+  const targetList = allLists.find((l) => l.id === targetListId);
+  
+  if (!sourceList || !targetList) {
+    statusEl.textContent = '找不到清單';
+    return;
+  }
+  
+  statusEl.textContent = '合併中...';
+  
+  try {
+    const response = await chrome.runtime.sendMessage({
+      type: 'merge-lists',
+      sourceListId,
+      targetListId,
+      mergeDirection
+    });
+    
+    if (response?.status === 'ok') {
+      // 更新清單資料
+      if (response.lists) {
+        allLists = response.lists;
+        if (response.currentListId !== undefined) {
+          currentListId = response.currentListId;
+        }
+      }
+      
+      // 顯示成功訊息
+      const sourceName = sourceList.name || '未命名清單';
+      const targetName = targetList.name || '未命名清單';
+      const mergedCount = response.mergedCount || 0;
+      
+      let successMessage = '';
+      if (mergeDirection === 'merge-to-target') {
+        successMessage = `已將「${sourceName}」合併到「${targetName}」（共 ${mergedCount} 個分頁）`;
+      } else {
+        successMessage = `已將「${targetName}」合併到「${sourceName}」（共 ${mergedCount} 個分頁）`;
+      }
+      
+      statusEl.textContent = successMessage;
+      
+      // 重新渲染所有清單
+      await fetchAllLists(false);
+    } else {
+      throw new Error(response?.message || '合併失敗');
+    }
+  } catch (error) {
+    console.error('合併清單失敗:', error);
+    statusEl.textContent = error instanceof Error ? error.message : '無法合併清單';
+  }
+}
+
 // 顯示重複項目移除確認彈出視窗
 function showDuplicateRemovalModal(duplicateResult, targetListId) {
   // 如果已經有彈出視窗，先移除
@@ -1989,6 +2235,7 @@ function renderAllLists() {
     actionsContainer.className = 'list-actions';
     actionsContainer.appendChild(createDeleteListButton(list, listSection));
     actionsContainer.appendChild(createRemoveDuplicatesButton(list, listSection));
+    actionsContainer.appendChild(createMergeListButton(list, listSection));
     if (isPageView) {
       actionsContainer.appendChild(createOpenListControl(list));
     }
