@@ -18,6 +18,14 @@ let activeAddForm = null;
 let activeAddFormSection = null;
 let captureMode = 'close'; // 'close' | 'keep'
 
+// 暫存清單的特殊 ID（與 background.js 中的 STASH_LIST_ID 一致）
+const STASH_LIST_ID = '__stash__';
+
+// 檢查是否為暫存清單
+function isStashList(list) {
+  return list?.id === STASH_LIST_ID || list?.isStash === true;
+}
+
 function closeAllDropdowns() {
   activeDropdowns.forEach((menu) => menu.classList.remove('is-open'));
   activeDropdowns.clear();
@@ -187,13 +195,52 @@ async function handleDrop(event, list) {
   event.preventDefault();
   const target = event.currentTarget;
   target.classList.remove('drag-over');
-  if (!dragState || dragState.listId !== list.id) {
+  
+  if (!dragState) {
     clearDragVisuals();
     return;
   }
 
+  const sourceListId = dragState.listId;
   const sourceIndex = dragState.index;
+  const destinationListId = list.id;
   const destinationIndex = Number(target.dataset.index);
+
+  // 如果是跨清單拖曳
+  if (sourceListId !== destinationListId) {
+    const sourceList = allLists.find((l) => l.id === sourceListId);
+    if (!sourceList || !sourceList.tabs || sourceIndex < 0 || sourceIndex >= sourceList.tabs.length) {
+      clearDragVisuals();
+      return;
+    }
+
+    const movedTab = sourceList.tabs[sourceIndex];
+    
+    // 從來源清單移除
+    sourceList.tabs.splice(sourceIndex, 1);
+    
+    // 加入到目標清單
+    const insertIndex = Number.isNaN(destinationIndex) 
+      ? list.tabs.length 
+      : Math.min(destinationIndex, list.tabs.length);
+    list.tabs.splice(insertIndex, 0, movedTab);
+
+    clearDragVisuals();
+
+    try {
+      // 更新兩個清單
+      await persistTabsOrder(sourceListId, sourceList.tabs);
+      await persistTabsOrder(destinationListId, list.tabs);
+      await fetchAllLists();
+      statusEl.textContent = '已移動分頁';
+    } catch (error) {
+      console.error('移動分頁失敗:', error);
+      statusEl.textContent = '無法移動分頁';
+    }
+    return;
+  }
+
+  // 同清單內重新排序
   if (Number.isNaN(destinationIndex) || sourceIndex === destinationIndex) {
     clearDragVisuals();
     return;
@@ -667,6 +714,59 @@ function renderTabsForList(list, isCurrentList = false) {
   const listId = list.id;
   const tabsContainer = document.createElement('ul');
   tabsContainer.className = 'tabs-container';
+  tabsContainer.dataset.listId = listId; // 標記清單 ID，方便跨清單拖曳
+  
+  // 為 tabs-container 添加拖曳處理，支援跨清單拖曳（包括空清單）
+  if (isPageView) {
+    tabsContainer.addEventListener('dragover', handleDragOver);
+    tabsContainer.addEventListener('dragenter', (event) => {
+      event.preventDefault();
+      if (dragState && dragState.listId !== listId) {
+        tabsContainer.classList.add('drag-over-container');
+      }
+    });
+    tabsContainer.addEventListener('dragleave', (event) => {
+      // 只有當離開整個容器時才移除樣式
+      if (!tabsContainer.contains(event.relatedTarget)) {
+        tabsContainer.classList.remove('drag-over-container');
+      }
+    });
+    tabsContainer.addEventListener('drop', async (event) => {
+      event.preventDefault();
+      tabsContainer.classList.remove('drag-over-container');
+      
+      if (!dragState || dragState.listId === listId) {
+        clearDragVisuals();
+        return;
+      }
+
+      // 跨清單拖曳到空清單
+      const sourceList = allLists.find((l) => l.id === dragState.listId);
+      if (!sourceList || !sourceList.tabs || dragState.index < 0 || dragState.index >= sourceList.tabs.length) {
+        clearDragVisuals();
+        return;
+      }
+
+      const movedTab = sourceList.tabs[dragState.index];
+      sourceList.tabs.splice(dragState.index, 1);
+      if (!list.tabs) {
+        list.tabs = [];
+      }
+      list.tabs.push(movedTab);
+
+      clearDragVisuals();
+
+      try {
+        await persistTabsOrder(dragState.listId, sourceList.tabs);
+        await persistTabsOrder(listId, list.tabs);
+        await fetchAllLists();
+        statusEl.textContent = '已移動分頁';
+      } catch (error) {
+        console.error('移動分頁失敗:', error);
+        statusEl.textContent = '無法移動分頁';
+      }
+    });
+  }
   
   if (!tabs.length) {
     const empty = document.createElement('li');
@@ -680,6 +780,7 @@ function renderTabsForList(list, isCurrentList = false) {
     if (isPageView) {
       item.draggable = true;
       item.dataset.index = index;
+      item.dataset.listId = listId; // 標記清單 ID
       item.addEventListener('dragstart', (event) => handleDragStart(event, listId, index));
       item.addEventListener('dragend', () => clearDragVisuals());
       item.addEventListener('dragover', handleDragOver);
@@ -803,6 +904,10 @@ function createEditableListName(listId, currentName, isCurrentList) {
   const nameContainer = document.createElement('div');
   nameContainer.className = 'list-name-container';
   
+  // 檢查是否為暫存清單
+  const list = allLists.find((l) => l.id === listId);
+  const isStash = isStashList(list);
+  
   // Collapse/expand toggle button
   const toggleButton = document.createElement('button');
   toggleButton.className = 'collapse-button';
@@ -835,49 +940,52 @@ function createEditableListName(listId, currentName, isCurrentList) {
   nameDisplay.textContent = currentName;
   nameDisplay.contentEditable = false;
   
-  // Make all list names editable (not just current list)
-  nameDisplay.addEventListener('click', () => {
-    nameDisplay.contentEditable = true;
-    nameDisplay.focus();
-    const range = document.createRange();
-    range.selectNodeContents(nameDisplay);
-    const sel = window.getSelection();
-    sel.removeAllRanges();
-    sel.addRange(range);
-  });
-  
-  nameDisplay.addEventListener('blur', async () => {
-    nameDisplay.contentEditable = false;
-    const newName = nameDisplay.textContent.trim();
-    if (newName && newName !== currentName) {
-      try {
-        const response = await chrome.runtime.sendMessage({
-          type: 'update-list-name',
-          listId: listId,
-          newName: newName
-        });
-        if (response?.status === 'ok') {
-          await fetchAllLists();
-          statusEl.textContent = '已更新清單名稱';
+  // 暫存清單名稱不可編輯
+  if (!isStash) {
+    // Make all list names editable (not just current list)
+    nameDisplay.addEventListener('click', () => {
+      nameDisplay.contentEditable = true;
+      nameDisplay.focus();
+      const range = document.createRange();
+      range.selectNodeContents(nameDisplay);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    });
+    
+    nameDisplay.addEventListener('blur', async () => {
+      nameDisplay.contentEditable = false;
+      const newName = nameDisplay.textContent.trim();
+      if (newName && newName !== currentName) {
+        try {
+          const response = await chrome.runtime.sendMessage({
+            type: 'update-list-name',
+            listId: listId,
+            newName: newName
+          });
+          if (response?.status === 'ok') {
+            await fetchAllLists();
+            statusEl.textContent = '已更新清單名稱';
+          }
+        } catch (error) {
+          console.error('更新名稱失敗:', error);
+          nameDisplay.textContent = currentName; // Revert on error
         }
-      } catch (error) {
-        console.error('更新名稱失敗:', error);
-        nameDisplay.textContent = currentName; // Revert on error
+      } else {
+        nameDisplay.textContent = currentName; // Revert if empty
       }
-    } else {
-      nameDisplay.textContent = currentName; // Revert if empty
-    }
-  });
-  
-  nameDisplay.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      nameDisplay.blur();
-    } else if (e.key === 'Escape') {
-      nameDisplay.textContent = currentName;
-      nameDisplay.blur();
-    }
-  });
+    });
+    
+    nameDisplay.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        nameDisplay.blur();
+      } else if (e.key === 'Escape') {
+        nameDisplay.textContent = currentName;
+        nameDisplay.blur();
+      }
+    });
+  }
   
   nameContainer.appendChild(toggleButton);
   nameContainer.appendChild(nameDisplay);
@@ -885,6 +993,11 @@ function createEditableListName(listId, currentName, isCurrentList) {
 }
 
 function createShareControls(list) {
+  // 暫存清單不顯示分享控制
+  if (isStashList(list)) {
+    return document.createElement('div'); // 返回空元素以保持佈局
+  }
+  
   const panel = document.createElement('div');
   panel.className = 'share-controls';
   const statusEl = document.createElement('div');
@@ -1014,6 +1127,11 @@ function createShareControls(list) {
 }
 
 function createDeleteListButton(list, listSection) {
+  // 暫存清單不顯示刪除按鈕
+  if (isStashList(list)) {
+    return document.createElement('div'); // 返回空元素以保持佈局
+  }
+  
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'list-delete-button';
@@ -1545,17 +1663,29 @@ async function publishListFor(listId, publishOptions, resultEl, button) {
 function renderAllLists() {
   listEl.innerHTML = '';
   
-  if (allLists.length === 0) {
+  // 過濾掉空的暫存清單
+  const visibleLists = allLists.filter((list) => {
+    if (isStashList(list)) {
+      // 暫存清單只有在有分頁時才顯示
+      return list.tabs && list.tabs.length > 0;
+    }
+    return true;
+  });
+  
+  if (visibleLists.length === 0) {
     const empty = document.createElement('li');
     empty.textContent = '目前沒有已整理的分頁。點擊「建立新清單」開始。';
     listEl.appendChild(empty);
     return;
   }
   
-  allLists.forEach((list, index) => {
+  visibleLists.forEach((list, index) => {
     const isCurrentList = list.id === currentListId;
     const listSection = document.createElement('li');
     listSection.className = `list-section ${isCurrentList ? 'current-list' : 'previous-list'}`;
+    if (isStashList(list)) {
+      listSection.classList.add('stash-list'); // 添加特殊 class 以便樣式區分
+    }
     
     const nameContainer = createEditableListName(list.id, list.name, isCurrentList);
     listSection.appendChild(nameContainer);
@@ -1587,6 +1717,12 @@ function renderAllLists() {
 function createAddEntryButton(listSection, list) {
   const wrapper = document.createElement('div');
   wrapper.className = 'add-entry-wrapper';
+
+  // 暫存清單不顯示新增按鈕
+  if (isStashList(list)) {
+    wrapper.style.display = 'none';
+    return wrapper;
+  }
 
   const button = document.createElement('button');
   button.type = 'button';
