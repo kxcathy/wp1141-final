@@ -26,6 +26,91 @@ function isStashList(list) {
   return list?.id === STASH_LIST_ID || list?.isStash === true;
 }
 
+// URL 標準化：統一格式以便比較
+function normalizeUrl(url) {
+  if (!url) return '';
+  
+  try {
+    const urlObj = new URL(url);
+    // 移除 trailing slash（除了根路徑）
+    let pathname = urlObj.pathname;
+    if (pathname.length > 1 && pathname.endsWith('/')) {
+      pathname = pathname.slice(0, -1);
+    }
+    
+    // 重建 URL（不包含 hash 和部分 query，但保留基本結構）
+    // 為了更精確的匹配，我們保留完整的 URL
+    return urlObj.href;
+  } catch (e) {
+    // 如果不是有效的 URL，返回原始字串（小寫）
+    return url.toLowerCase().trim();
+  }
+}
+
+// 檢測清單中的重複項目
+function findDuplicateTabs(targetListId) {
+  const targetList = allLists.find((l) => l.id === targetListId);
+  
+  if (!targetList || !targetList.tabs || targetList.tabs.length === 0) {
+    return {
+      duplicates: [],
+      totalCount: 0
+    };
+  }
+
+  const duplicates = [];
+  const targetTabs = targetList.tabs || [];
+
+  // 遍歷目標清單的每個分頁
+  targetTabs.forEach((targetTab, targetIndex) => {
+    if (!targetTab.url) return;
+
+    const normalizedTargetUrl = normalizeUrl(targetTab.url);
+    const otherListsWithDuplicate = [];
+
+    // 檢查其他所有清單
+    allLists.forEach((otherList) => {
+      // 跳過目標清單本身
+      if (otherList.id === targetListId) return;
+
+      if (!otherList.tabs || otherList.tabs.length === 0) return;
+
+      // 檢查其他清單中是否有相同 URL 的分頁
+      otherList.tabs.forEach((otherTab, otherIndex) => {
+        if (!otherTab.url) return;
+
+        const normalizedOtherUrl = normalizeUrl(otherTab.url);
+
+        if (normalizedTargetUrl === normalizedOtherUrl) {
+          otherListsWithDuplicate.push({
+            listId: otherList.id,
+            listName: otherList.name || '未命名清單',
+            tabIndex: otherIndex,
+            tab: otherTab
+          });
+        }
+      });
+    });
+
+    // 如果找到重複項目，記錄下來
+    if (otherListsWithDuplicate.length > 0) {
+      duplicates.push({
+        tab: targetTab,
+        targetListIndex: targetIndex,
+        targetListId: targetListId,
+        targetListName: targetList.name || '未命名清單',
+        otherLists: otherListsWithDuplicate
+      });
+    }
+  });
+
+  return {
+    duplicates,
+    totalCount: duplicates.length,
+    targetListName: targetList.name || '未命名清單'
+  };
+}
+
 function closeAllDropdowns() {
   activeDropdowns.forEach((menu) => menu.classList.remove('is-open'));
   activeDropdowns.clear();
@@ -1143,6 +1228,204 @@ function createDeleteListButton(list, listSection) {
   return button;
 }
 
+// 建立「移除重複項目」按鈕
+function createRemoveDuplicatesButton(list, listSection) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'remove-duplicates-button';
+  button.textContent = '移除重複項目';
+  button.title = '檢查並移除與其他清單重複的分頁';
+  
+  button.addEventListener('click', async (event) => {
+    event.stopPropagation();
+    
+    // 檢查重複項目
+    const result = findDuplicateTabs(list.id);
+    
+    if (result.totalCount === 0) {
+      statusEl.textContent = '沒有重複項目';
+      return;
+    }
+    
+    // 顯示確認彈出視窗
+    showDuplicateRemovalModal(result, list.id);
+  });
+  
+  return button;
+}
+
+// 顯示重複項目移除確認彈出視窗
+function showDuplicateRemovalModal(duplicateResult, targetListId) {
+  // 如果已經有彈出視窗，先移除
+  const existingModal = document.querySelector('.duplicate-removal-modal');
+  if (existingModal) {
+    existingModal.remove();
+  }
+
+  // 建立遮罩層
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  
+  // 建立彈出視窗
+  const modal = document.createElement('div');
+  modal.className = 'duplicate-removal-modal';
+  
+  // 標題
+  const title = document.createElement('h3');
+  title.className = 'modal-title';
+  title.textContent = '發現重複項目';
+  modal.appendChild(title);
+  
+  // 統計資訊
+  const stats = document.createElement('div');
+  stats.className = 'modal-stats';
+  stats.textContent = `找到 ${duplicateResult.totalCount} 個重複項目`;
+  modal.appendChild(stats);
+  
+  // 重複項目列表容器
+  const duplicatesList = document.createElement('div');
+  duplicatesList.className = 'duplicates-list';
+  
+  // 顯示每個重複項目
+  duplicateResult.duplicates.forEach((dup, index) => {
+    const item = document.createElement('div');
+    item.className = 'duplicate-item';
+    
+    const tabTitle = document.createElement('div');
+    tabTitle.className = 'duplicate-tab-title';
+    tabTitle.textContent = `${index + 1}. ${dup.tab.title || '未命名分頁'}`;
+    item.appendChild(tabTitle);
+    
+    const tabUrl = document.createElement('div');
+    tabUrl.className = 'duplicate-tab-url';
+    tabUrl.textContent = dup.tab.url;
+    item.appendChild(tabUrl);
+    
+    const otherListsInfo = document.createElement('div');
+    otherListsInfo.className = 'duplicate-other-lists';
+    const listsText = dup.otherLists.map(l => l.listName).join('、');
+    otherListsInfo.textContent = `出現在：${listsText}`;
+    item.appendChild(otherListsInfo);
+    
+    duplicatesList.appendChild(item);
+  });
+  
+  modal.appendChild(duplicatesList);
+  
+  // 操作按鈕容器
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+  
+  const removeFromTargetButton = document.createElement('button');
+  removeFromTargetButton.type = 'button';
+  removeFromTargetButton.className = 'modal-button modal-button-primary';
+  removeFromTargetButton.textContent = '對此清單移除';
+  removeFromTargetButton.addEventListener('click', async () => {
+    await handleRemoveDuplicates(targetListId, 'remove-from-target', duplicateResult.duplicates);
+    closeModal();
+  });
+  
+  const removeFromOthersButton = document.createElement('button');
+  removeFromOthersButton.type = 'button';
+  removeFromOthersButton.className = 'modal-button modal-button-secondary';
+  removeFromOthersButton.textContent = '對其他清單移除';
+  removeFromOthersButton.addEventListener('click', async () => {
+    await handleRemoveDuplicates(targetListId, 'remove-from-others', duplicateResult.duplicates);
+    closeModal();
+  });
+  
+  const cancelButton = document.createElement('button');
+  cancelButton.type = 'button';
+  cancelButton.className = 'modal-button modal-button-cancel';
+  cancelButton.textContent = '取消';
+  cancelButton.addEventListener('click', () => {
+    closeModal();
+  });
+  
+  actions.appendChild(removeFromTargetButton);
+  actions.appendChild(removeFromOthersButton);
+  actions.appendChild(cancelButton);
+  modal.appendChild(actions);
+  
+  // 關閉彈出視窗的函數
+  const closeModal = () => {
+    overlay.remove();
+    modal.remove();
+  };
+  
+  // 點擊遮罩層關閉
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) {
+      closeModal();
+    }
+  });
+  
+  // ESC 鍵關閉
+  const handleEscKey = (e) => {
+    if (e.key === 'Escape') {
+      closeModal();
+      document.removeEventListener('keydown', handleEscKey);
+    }
+  };
+  document.addEventListener('keydown', handleEscKey);
+  
+  // 添加到頁面
+  overlay.appendChild(modal);
+  document.body.appendChild(overlay);
+  
+  // 聚焦到第一個按鈕
+  removeFromTargetButton.focus();
+}
+
+// 處理移除重複項目的邏輯
+async function handleRemoveDuplicates(targetListId, action, duplicates) {
+  if (!duplicates || duplicates.length === 0) {
+    statusEl.textContent = '沒有可移除的項目';
+    return;
+  }
+
+  statusEl.textContent = '處理中...';
+
+  try {
+    const response = await chrome.runtime.sendMessage({
+      type: 'remove-duplicate-tabs',
+      targetListId,
+      action,
+      duplicates
+    });
+
+    if (response?.status === 'ok') {
+      const removedCount = response.removedCount || 0;
+      
+      // 根據操作類型顯示不同的結果訊息
+      let resultMessage = '';
+      if (action === 'remove-from-target') {
+        resultMessage = `已從此清單移除 ${removedCount} 個項目`;
+      } else {
+        resultMessage = `已從其他清單移除 ${removedCount} 個項目`;
+      }
+      
+      statusEl.textContent = resultMessage;
+      
+      // 更新清單資料
+      if (response.lists) {
+        allLists = response.lists;
+        if (response.currentListId !== undefined) {
+          currentListId = response.currentListId;
+        }
+      }
+      
+      // 重新渲染所有清單，但不清除狀態訊息（保留成功訊息）
+      await fetchAllLists(false);
+    } else {
+      throw new Error(response?.message || '移除失敗');
+    }
+  } catch (error) {
+    console.error('移除重複項目失敗:', error);
+    statusEl.textContent = '無法移除重複項目';
+  }
+}
+
 /**
  * 檢查清單是否被分享
  */
@@ -1672,14 +1955,24 @@ function renderAllLists() {
     return true;
   });
   
-  if (visibleLists.length === 0) {
+  // 排序：暫存清單始終在最上面，其他清單保持原有順序
+  const sortedLists = visibleLists.sort((a, b) => {
+    const aIsStash = isStashList(a);
+    const bIsStash = isStashList(b);
+    
+    if (aIsStash && !bIsStash) return -1; // 暫存清單在前
+    if (!aIsStash && bIsStash) return 1;  // 暫存清單在前
+    return 0; // 其他清單保持原有順序
+  });
+  
+  if (sortedLists.length === 0) {
     const empty = document.createElement('li');
     empty.textContent = '目前沒有已整理的分頁。點擊「建立新清單」開始。';
     listEl.appendChild(empty);
     return;
   }
   
-  visibleLists.forEach((list, index) => {
+  sortedLists.forEach((list, index) => {
     const isCurrentList = list.id === currentListId;
     const listSection = document.createElement('li');
     listSection.className = `list-section ${isCurrentList ? 'current-list' : 'previous-list'}`;
@@ -1693,6 +1986,7 @@ function renderAllLists() {
     const actionsContainer = document.createElement('div');
     actionsContainer.className = 'list-actions';
     actionsContainer.appendChild(createDeleteListButton(list, listSection));
+    actionsContainer.appendChild(createRemoveDuplicatesButton(list, listSection));
     if (isPageView) {
       actionsContainer.appendChild(createOpenListControl(list));
     }
@@ -1754,16 +2048,47 @@ function showAddEntryForm(listSection, list) {
   const form = document.createElement('form');
   form.className = 'inline-add-form';
 
+  // 模式切換按鈕
+  const modeToggle = document.createElement('div');
+  modeToggle.className = 'add-entry-mode-toggle';
+  
+  const urlModeButton = document.createElement('button');
+  urlModeButton.type = 'button';
+  urlModeButton.className = 'mode-toggle-button active';
+  urlModeButton.textContent = '輸入網址';
+  urlModeButton.dataset.mode = 'url';
+  
+  const bookmarkModeButton = document.createElement('button');
+  bookmarkModeButton.type = 'button';
+  bookmarkModeButton.className = 'mode-toggle-button';
+  bookmarkModeButton.textContent = '從書籤選擇';
+  bookmarkModeButton.dataset.mode = 'bookmark';
+
+  modeToggle.appendChild(urlModeButton);
+  modeToggle.appendChild(bookmarkModeButton);
+
+  // URL 輸入模式容器
+  const urlInputContainer = document.createElement('div');
+  urlInputContainer.className = 'url-input-container';
+
   const urlInput = document.createElement('input');
   urlInput.type = 'url';
   urlInput.placeholder = '貼上分頁網址';
-  urlInput.required = true;
   urlInput.className = 'inline-add-input';
+  // 不在 HTML 層級設置 required，而是在提交時手動驗證
 
   const titleInput = document.createElement('input');
   titleInput.type = 'text';
   titleInput.placeholder = '分頁名稱（選填）';
   titleInput.className = 'inline-add-input';
+
+  urlInputContainer.appendChild(urlInput);
+  urlInputContainer.appendChild(titleInput);
+
+  // 書籤選擇器容器
+  const bookmarkSelectorContainer = document.createElement('div');
+  bookmarkSelectorContainer.className = 'bookmark-selector-container';
+  bookmarkSelectorContainer.style.display = 'none';
 
   const actions = document.createElement('div');
   actions.className = 'inline-add-actions';
@@ -1780,20 +2105,116 @@ function showAddEntryForm(listSection, list) {
   cancelButton.textContent = '取消';
   cancelButton.addEventListener('click', () => removeActiveAddForm());
 
+  // 當前模式
+  let currentMode = 'url';
+  let selectedBookmarks = [];
+
+  // 切換模式
+  const switchMode = (mode) => {
+    currentMode = mode;
+    urlModeButton.classList.toggle('active', mode === 'url');
+    bookmarkModeButton.classList.toggle('active', mode === 'bookmark');
+    urlInputContainer.style.display = mode === 'url' ? 'block' : 'none';
+    bookmarkSelectorContainer.style.display = mode === 'bookmark' ? 'block' : 'none';
+    
+    // 根據模式設置/移除 required 屬性，避免表單驗證問題
+    if (mode === 'url') {
+      urlInput.required = true;
+    } else {
+      urlInput.required = false;
+    }
+    
+    if (mode === 'bookmark' && !bookmarkSelectorContainer.hasChildNodes()) {
+      // 首次切換到書籤模式時載入書籤
+      loadBookmarkSelector(bookmarkSelectorContainer);
+    }
+    
+    updateConfirmButtonState();
+  };
+
+  urlModeButton.addEventListener('click', () => switchMode('url'));
+  bookmarkModeButton.addEventListener('click', () => switchMode('bookmark'));
+
   const toggleConfirmState = () => {
-    confirmButton.disabled = urlInput.value.trim().length === 0;
+    updateConfirmButtonState();
+  };
+
+  const updateConfirmButtonState = () => {
+    if (currentMode === 'url') {
+      confirmButton.disabled = urlInput.value.trim().length === 0;
+    } else {
+      // 從 form 取得最新的 selectedBookmarks
+      const currentSelected = form.selectedBookmarks || selectedBookmarks || [];
+      confirmButton.disabled = currentSelected.length === 0;
+    }
   };
 
   urlInput.addEventListener('input', toggleConfirmState);
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const urlValue = urlInput.value.trim();
-    if (!urlValue) return;
-    const titleValue = titleInput.value.trim() || '未命名分頁';
+    event.stopPropagation();
+    
+    // 手動驗證，避免瀏覽器驗證隱藏的 required 欄位
+    if (currentMode === 'url') {
+      const urlValue = urlInput.value.trim();
+      if (!urlValue) {
+        urlInput.focus();
+        statusEl.textContent = '請輸入網址';
+        return;
+      }
+    } else {
+      const bookmarksToAdd = form.selectedBookmarks || [];
+      if (bookmarksToAdd.length === 0) {
+        statusEl.textContent = '請至少選擇一個書籤';
+        return;
+      }
+    }
+    
     confirmButton.disabled = true;
+    
     try {
-      await addListEntry(list.id, { url: urlValue, title: titleValue });
+      if (currentMode === 'url') {
+        const urlValue = urlInput.value.trim();
+        const titleValue = titleInput.value.trim() || '未命名分頁';
+        await addListEntry(list.id, { url: urlValue, title: titleValue });
+      } else {
+        // 書籤模式：批次加入選中的書籤
+        // 從 form 取得最新的 selectedBookmarks，因為閉包變數可能不同步
+        const bookmarksToAdd = form.selectedBookmarks || [];
+        
+        console.log('提交書籤:', { 
+          bookmarksToAdd, 
+          count: bookmarksToAdd.length,
+          formSelectedBookmarks: form.selectedBookmarks,
+          closureSelectedBookmarks: selectedBookmarks
+        });
+        
+        if (bookmarksToAdd.length === 0) {
+          statusEl.textContent = '請至少選擇一個書籤';
+          confirmButton.disabled = false;
+          return;
+        }
+        
+        let successCount = 0;
+        for (const bookmark of bookmarksToAdd) {
+          if (bookmark.url) {
+            try {
+              await addListEntry(list.id, { 
+                url: bookmark.url, 
+                title: bookmark.title || '未命名分頁' 
+              });
+              successCount++;
+            } catch (err) {
+              console.error('加入書籤失敗:', bookmark, err);
+            }
+          }
+        }
+        
+        if (successCount > 0) {
+          statusEl.textContent = `已加入 ${successCount} 個書籤`;
+        }
+      }
       removeActiveAddForm();
     } catch (error) {
       console.error('新增分頁失敗:', error);
@@ -1804,8 +2225,10 @@ function showAddEntryForm(listSection, list) {
 
   actions.appendChild(confirmButton);
   actions.appendChild(cancelButton);
-  form.appendChild(urlInput);
-  form.appendChild(titleInput);
+  
+  form.appendChild(modeToggle);
+  form.appendChild(urlInputContainer);
+  form.appendChild(bookmarkSelectorContainer);
   form.appendChild(actions);
 
   const tabsContainer = listSection.querySelector('.tabs-container');
@@ -1818,6 +2241,15 @@ function showAddEntryForm(listSection, list) {
   activeAddForm = form;
   activeAddFormSection = listSection;
   urlInput.focus();
+
+  // 將 selectedBookmarks 和 updateConfirmButtonState 綁定到 form，方便書籤選擇器存取
+  form.selectedBookmarks = selectedBookmarks;
+  form.updateConfirmButtonState = updateConfirmButtonState;
+  form.setSelectedBookmarks = (bookmarks) => {
+    selectedBookmarks = bookmarks;
+    form.selectedBookmarks = bookmarks;
+    updateConfirmButtonState();
+  };
 }
 
 async function addListEntry(listId, tab) {
@@ -1831,6 +2263,199 @@ async function addListEntry(listId, tab) {
     await fetchAllLists();
   } else {
     throw new Error(response?.message || '新增分頁失敗');
+  }
+}
+
+// 載入書籤選擇器
+async function loadBookmarkSelector(container) {
+  container.innerHTML = '';
+  
+  const loading = document.createElement('div');
+  loading.className = 'bookmark-selector-loading';
+  loading.textContent = '載入書籤中...';
+  container.appendChild(loading);
+
+  try {
+    const response = await chrome.runtime.sendMessage({
+      type: 'get-bookmarks-tree'
+    });
+
+    if (response?.status === 'ok' && response.bookmarksTree) {
+      container.innerHTML = '';
+      const bookmarkTree = createBookmarkTree(response.bookmarksTree, container);
+      container.appendChild(bookmarkTree);
+    } else {
+      throw new Error(response?.message || '無法載入書籤');
+    }
+  } catch (error) {
+    console.error('載入書籤失敗:', error);
+    container.innerHTML = '';
+    const errorMsg = document.createElement('div');
+    errorMsg.className = 'bookmark-selector-error';
+    errorMsg.textContent = '無法載入書籤，請檢查權限設定';
+    container.appendChild(errorMsg);
+  }
+}
+
+// 建立書籤樹 UI
+function createBookmarkTree(bookmarksTree, container) {
+  const tree = document.createElement('div');
+  tree.className = 'bookmark-tree';
+
+  // 過濾掉根節點，只顯示實際的書籤資料夾
+  const rootNodes = Array.isArray(bookmarksTree) ? bookmarksTree : [bookmarksTree];
+  
+  rootNodes.forEach((rootNode) => {
+    if (rootNode.children && rootNode.children.length > 0) {
+      rootNode.children.forEach((node) => {
+        const nodeElement = createBookmarkNode(node, container);
+        if (nodeElement) {
+          tree.appendChild(nodeElement);
+        }
+      });
+    }
+  });
+
+  return tree;
+}
+
+// 建立書籤節點 UI
+function createBookmarkNode(node, container) {
+  if (!node || !node.id) {
+    return null;
+  }
+
+  const nodeElement = document.createElement('div');
+  nodeElement.className = 'bookmark-node';
+  nodeElement.dataset.nodeId = node.id;
+
+  // 如果是書籤（有 URL）
+  if (node.url) {
+    nodeElement.classList.add('bookmark-item');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.className = 'bookmark-checkbox';
+    checkbox.dataset.bookmarkId = node.id;
+    checkbox.dataset.bookmarkUrl = node.url;
+    checkbox.dataset.bookmarkTitle = node.title || '未命名書籤';
+
+    checkbox.addEventListener('change', (e) => {
+      updateSelectedBookmarks(container, checkbox, e.target.checked);
+    });
+
+    const label = document.createElement('label');
+    label.className = 'bookmark-label';
+    label.appendChild(checkbox);
+    
+    const title = document.createElement('span');
+    title.className = 'bookmark-title';
+    title.textContent = node.title || '未命名書籤';
+    label.appendChild(title);
+
+    const url = document.createElement('span');
+    url.className = 'bookmark-url';
+    url.textContent = node.url;
+    label.appendChild(url);
+
+    nodeElement.appendChild(label);
+  } 
+  // 如果是資料夾（有 children）
+  else if (node.children && node.children.length > 0) {
+    nodeElement.classList.add('bookmark-folder');
+    
+    const folderHeader = document.createElement('div');
+    folderHeader.className = 'bookmark-folder-header';
+    
+    const toggleButton = document.createElement('button');
+    toggleButton.type = 'button';
+    toggleButton.className = 'bookmark-folder-toggle';
+    toggleButton.textContent = '▶';
+    toggleButton.setAttribute('aria-label', '展開/收合資料夾');
+
+    const folderName = document.createElement('span');
+    folderName.className = 'bookmark-folder-name';
+    folderName.textContent = node.title || '未命名資料夾';
+
+    folderHeader.appendChild(toggleButton);
+    folderHeader.appendChild(folderName);
+
+    const folderContent = document.createElement('div');
+    folderContent.className = 'bookmark-folder-content';
+    folderContent.style.display = 'none';
+
+    // 遞迴建立子節點
+    node.children.forEach((child) => {
+      const childElement = createBookmarkNode(child, container);
+      if (childElement) {
+        folderContent.appendChild(childElement);
+      }
+    });
+
+    // 如果資料夾建立後沒有子項目，不顯示
+    if (folderContent.children.length === 0) {
+      return null;
+    }
+
+    let isExpanded = false;
+    toggleButton.addEventListener('click', () => {
+      isExpanded = !isExpanded;
+      toggleButton.textContent = isExpanded ? '▼' : '▶';
+      folderContent.style.display = isExpanded ? 'block' : 'none';
+    });
+
+    nodeElement.appendChild(folderHeader);
+    nodeElement.appendChild(folderContent);
+  } else {
+    // 空資料夾，不顯示
+    return null;
+  }
+
+  return nodeElement;
+}
+
+// 更新選中的書籤列表
+function updateSelectedBookmarks(container, checkbox, isChecked) {
+  const form = container.closest('.inline-add-form');
+  if (!form || !form.setSelectedBookmarks) {
+    console.error('無法找到表單或 setSelectedBookmarks 函數', { 
+      form: !!form, 
+      hasSetSelectedBookmarks: !!form?.setSelectedBookmarks 
+    });
+    return;
+  }
+
+  const bookmarkId = checkbox.dataset.bookmarkId;
+  const bookmarkUrl = checkbox.dataset.bookmarkUrl;
+  const bookmarkTitle = checkbox.dataset.bookmarkTitle;
+
+  if (!bookmarkId || !bookmarkUrl) {
+    console.error('書籤資料不完整', { bookmarkId, bookmarkUrl, bookmarkTitle });
+    return;
+  }
+
+  // 取得當前的選中書籤列表（創建新陣列以避免引用問題）
+  let selectedBookmarks = [...(form.selectedBookmarks || [])];
+  
+  if (isChecked) {
+    // 檢查是否已存在，避免重複
+    if (!selectedBookmarks.find(b => b.id === bookmarkId)) {
+      selectedBookmarks.push({ id: bookmarkId, url: bookmarkUrl, title: bookmarkTitle });
+    }
+  } else {
+    selectedBookmarks = selectedBookmarks.filter(b => b.id !== bookmarkId);
+  }
+
+  // 更新表單的選中書籤列表
+  if (form.setSelectedBookmarks) {
+    form.setSelectedBookmarks(selectedBookmarks);
+    console.log('已更新選中書籤:', { 
+      isChecked, 
+      bookmarkId, 
+      bookmarkTitle, 
+      selectedCount: selectedBookmarks.length 
+    });
+  } else {
+    console.error('setSelectedBookmarks 函數不存在');
   }
 }
 
@@ -1858,14 +2483,15 @@ async function createNewList() {
   }
 }
 
-async function fetchAllLists() {
+async function fetchAllLists(clearStatus = false) {
   try {
     const response = await chrome.runtime.sendMessage({ type: 'get-all-lists' });
     if (response?.status === 'ok') {
       allLists = response.lists;
       currentListId = response.currentListId;
       renderAllLists();
-      if (allLists.length > 0) {
+      // 只有在明確要求清除狀態時才清除，避免覆蓋重要的操作結果訊息
+      if (clearStatus && allLists.length > 0) {
         statusEl.textContent = '';
       }
     }
@@ -1876,5 +2502,5 @@ async function fetchAllLists() {
 
 document.addEventListener('DOMContentLoaded', () => {
   setupCaptureModeControls();
-  fetchAllLists();
+  fetchAllLists(true); // 初始化時清除狀態訊息
 });

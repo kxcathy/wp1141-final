@@ -29,6 +29,22 @@ function ensureStashList() {
   return stashList;
 }
 
+// 更新 extension badge 顯示暫存清單項目數量
+async function updateStashBadge() {
+  const stashList = ensureStashList();
+  const count = stashList.tabs ? stashList.tabs.length : 0;
+  
+  if (count > 0) {
+    // 顯示數量，最多顯示 99+
+    const badgeText = count > 99 ? '99+' : count.toString();
+    await chrome.action.setBadgeText({ text: badgeText });
+    await chrome.action.setBadgeBackgroundColor({ color: '#4CAF50' }); // 綠色背景
+  } else {
+    // 如果沒有項目，清除 badge
+    await chrome.action.setBadgeText({ text: '' });
+  }
+}
+
 function generateListId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2);
 }
@@ -42,7 +58,7 @@ async function saveState() {
   await persistState({ lists, currentListId });
 }
 
-const stateInitialization = loadState().then((state) => {
+const stateInitialization = loadState().then(async (state) => {
   lists =
     state.lists?.map((list) => ({
       ...list,
@@ -59,7 +75,10 @@ const stateInitialization = loadState().then((state) => {
   ensureStashList();
   
   // 儲存狀態以確保暫存清單被持久化
-  return saveState();
+  await saveState();
+  
+  // 更新 badge
+  await updateStashBadge();
 });
 
 const ensureState = () => stateInitialization;
@@ -145,10 +164,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
 
+      const isStashList = listId === STASH_LIST_ID;
       targetList.tabs.splice(index, 1);
 
       saveState()
-        .then(() => sendResponse({ status: 'ok', list: targetList, allLists: lists }))
+        .then(async () => {
+          // 如果刪除的是暫存清單的項目，更新 badge
+          if (isStashList) {
+            await updateStashBadge();
+          }
+          sendResponse({ status: 'ok', list: targetList, allLists: lists });
+        })
         .catch((error) => {
           console.error('Failed to persist delete:', error);
           sendResponse({ status: 'error', message: '無法更新資料' });
@@ -218,7 +244,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.type === 'reorder-list-tabs') {
-    ensureState().then(() => {
+    ensureState().then(async () => {
       const { listId, tabs: reorderedTabs } = message;
       const list = lists.find((l) => l.id === listId);
 
@@ -227,6 +253,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
 
+      const isStashList = listId === STASH_LIST_ID;
       list.tabs = Array.isArray(reorderedTabs)
         ? reorderedTabs.map((tab) => ({
             ...tab,
@@ -235,18 +262,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }))
         : list.tabs;
 
-      saveState()
-        .then(() =>
-          sendResponse({
-            status: 'ok',
-            lists,
-            currentListId
-          })
-        )
-        .catch((error) => {
-          console.error('Failed to persist tabs order:', error);
-          sendResponse({ status: 'error', message: '無法儲存排序' });
-        });
+      await saveState();
+      
+      // 如果更新的是暫存清單，更新 badge
+      if (isStashList) {
+        await updateStashBadge();
+      }
+      
+      sendResponse({
+        status: 'ok',
+        lists,
+        currentListId
+      });
+    }).catch((error) => {
+      console.error('Failed to persist tabs order:', error);
+      sendResponse({ status: 'error', message: '無法儲存排序' });
     });
     return true;
   }
@@ -366,15 +396,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // 如果已存在，更新標題（可能標題有變化）
         stashList.tabs[existingIndex].title = tab.title || stashList.tabs[existingIndex].title;
         saveState()
-          .then(() =>
+          .then(async () => {
+            await updateStashBadge();
             sendResponse({
               status: 'ok',
               message: '已更新暫存清單中的項目',
               list: stashList,
               lists,
               currentListId
-            })
-          )
+            });
+          })
           .catch((error) => {
             console.error('Failed to persist update stash:', error);
             sendResponse({ status: 'error', message: '無法更新暫存清單' });
@@ -394,19 +425,182 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       stashList.tabs.push(newTab);
 
       saveState()
-        .then(() =>
+        .then(async () => {
+          await updateStashBadge();
           sendResponse({
             status: 'ok',
             message: '已加入暫存清單',
             list: stashList,
             lists,
             currentListId
-          })
-        )
+          });
+        })
         .catch((error) => {
           console.error('Failed to persist add to stash:', error);
           sendResponse({ status: 'error', message: '無法加入暫存清單' });
         });
+    });
+    return true;
+  }
+
+  // 取得書籤樹結構
+  if (message?.type === 'get-bookmarks-tree') {
+    ensureState().then(async () => {
+      try {
+        const bookmarksTree = await chrome.bookmarks.getTree();
+        sendResponse({ status: 'ok', bookmarksTree });
+      } catch (error) {
+        console.error('Failed to get bookmarks tree:', error);
+        sendResponse({ status: 'error', message: '無法取得書籤資料' });
+      }
+    });
+    return true;
+  }
+
+  // 取得特定書籤節點的子項目
+  if (message?.type === 'get-bookmark-children') {
+    ensureState().then(async () => {
+      try {
+        const { bookmarkId } = message;
+        if (!bookmarkId) {
+          sendResponse({ status: 'error', message: '缺少書籤 ID' });
+          return;
+        }
+        
+        const children = await chrome.bookmarks.getChildren(bookmarkId);
+        sendResponse({ status: 'ok', children });
+      } catch (error) {
+        console.error('Failed to get bookmark children:', error);
+        sendResponse({ status: 'error', message: '無法取得書籤子項目' });
+      }
+    });
+    return true;
+  }
+
+  // 取得特定書籤節點
+  if (message?.type === 'get-bookmark') {
+    ensureState().then(async () => {
+      try {
+        const { bookmarkIds } = message;
+        if (!bookmarkIds || !Array.isArray(bookmarkIds)) {
+          sendResponse({ status: 'error', message: '缺少書籤 ID 陣列' });
+          return;
+        }
+        
+        const bookmarks = await chrome.bookmarks.get(bookmarkIds);
+        sendResponse({ status: 'ok', bookmarks });
+      } catch (error) {
+        console.error('Failed to get bookmarks:', error);
+        sendResponse({ status: 'error', message: '無法取得書籤資料' });
+      }
+    });
+    return true;
+  }
+
+  // 移除重複項目
+  if (message?.type === 'remove-duplicate-tabs') {
+    ensureState().then(async () => {
+      try {
+        const { targetListId, action, duplicates } = message;
+        
+        if (!targetListId || !action || !Array.isArray(duplicates)) {
+          sendResponse({ status: 'error', message: '缺少必要的參數' });
+          return;
+        }
+
+        const targetList = lists.find((l) => l.id === targetListId);
+        if (!targetList) {
+          sendResponse({ status: 'error', message: '找不到目標清單' });
+          return;
+        }
+
+        let removedCount = 0;
+        const affectedLists = new Set([targetListId]);
+
+        if (action === 'remove-from-target') {
+          // 從目標清單移除重複項目
+          // 需要從後往前移除，避免索引變化
+          const indicesToRemove = duplicates
+            .map(dup => dup.targetListIndex)
+            .sort((a, b) => b - a); // 降序排列
+
+          indicesToRemove.forEach(index => {
+            if (index >= 0 && index < targetList.tabs.length) {
+              targetList.tabs.splice(index, 1);
+              removedCount++;
+            }
+          });
+        } else if (action === 'remove-from-others') {
+          // 從其他清單移除重複項目
+          // 先收集每個清單要移除的索引，然後從後往前移除
+          const listIndicesToRemove = new Map(); // Map<listId, Set<index>>
+          
+          duplicates.forEach(dup => {
+            dup.otherLists.forEach(otherListInfo => {
+              const listId = otherListInfo.listId;
+              if (!listIndicesToRemove.has(listId)) {
+                listIndicesToRemove.set(listId, new Set());
+              }
+              listIndicesToRemove.get(listId).add(otherListInfo.tabIndex);
+            });
+          });
+          
+          // 對每個清單，從後往前移除項目
+          listIndicesToRemove.forEach((indicesSet, listId) => {
+            const otherList = lists.find((l) => l.id === listId);
+            if (!otherList || !otherList.tabs) return;
+            
+            // 將索引轉為陣列並降序排列
+            const indices = Array.from(indicesSet)
+              .filter(index => index >= 0 && index < otherList.tabs.length)
+              .sort((a, b) => b - a);
+            
+            indices.forEach(index => {
+              otherList.tabs.splice(index, 1);
+              removedCount++;
+            });
+            
+            if (indices.length > 0) {
+              affectedLists.add(listId);
+            }
+          });
+        } else {
+          sendResponse({ status: 'error', message: '無效的操作類型' });
+          return;
+        }
+
+        // 更新所有受影響的清單的狀態（確保資料格式正確）
+        const affectedListIds = Array.from(affectedLists);
+        for (const listId of affectedListIds) {
+          const list = lists.find((l) => l.id === listId);
+          if (list && list.tabs) {
+            // 確保 tabs 格式正確
+            list.tabs = list.tabs.map((tab) => ({
+              ...tab,
+              note: tab.note || '',
+              pinned: Boolean(tab.pinned)
+            }));
+          }
+        }
+
+        // 如果更新的是暫存清單，更新 badge
+        if (targetListId === STASH_LIST_ID) {
+          await updateStashBadge();
+        }
+
+        await saveState();
+
+        sendResponse({
+          status: 'ok',
+          removedCount,
+          affectedLists: affectedListIds,
+          lists,
+          currentListId
+        });
+      } catch (error) {
+        console.error('Failed to remove duplicate tabs:', error);
+        sendResponse({ status: 'error', message: '無法移除重複項目' });
+      }
     });
     return true;
   }
@@ -433,9 +627,13 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
       if (existingIndex !== -1) {
         // 如果已存在，更新標題
         stashList.tabs[existingIndex].title = linkText || stashList.tabs[existingIndex].title;
-        saveState().catch((error) => {
-          console.error('Failed to persist update stash:', error);
-        });
+        saveState()
+          .then(async () => {
+            await updateStashBadge();
+          })
+          .catch((error) => {
+            console.error('Failed to persist update stash:', error);
+          });
         return;
       }
 
@@ -451,16 +649,9 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
       stashList.tabs.push(newTab);
 
       saveState()
-        .then(() => {
-          // 可選：顯示通知給用戶
-          chrome.notifications?.create({
-            type: 'basic',
-            iconUrl: chrome.runtime.getURL('icons/icon48.png'),
-            title: 'Tab Organizer',
-            message: '已加入暫存清單'
-          }).catch(() => {
-            // 如果 notifications permission 不存在，忽略錯誤
-          });
+        .then(async () => {
+          // 更新 badge 顯示暫存清單項目數量
+          await updateStashBadge();
         })
         .catch((error) => {
           console.error('Failed to persist add to stash:', error);

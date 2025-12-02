@@ -218,6 +218,318 @@ button:disabled {
   color: #0f172a;
 }
 
+/* 書籤選擇器樣式 */
+.add-entry-mode-toggle {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid #e2e8f0;
+  padding-bottom: 8px;
+}
+
+.mode-toggle-button {
+  flex: 1;
+  padding: 6px 12px;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 0.9rem;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: all 0.2s;
+}
+
+.mode-toggle-button:hover {
+  background: #f1f5f9;
+}
+
+.mode-toggle-button.active {
+  background: #2563eb;
+  color: #fff;
+  font-weight: 600;
+}
+
+.url-input-container {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bookmark-selector-container {
+  max-height: 300px;
+  overflow-y: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 8px;
+  background: #fff;
+}
+
+.bookmark-selector-loading,
+.bookmark-selector-error {
+  padding: 20px;
+  text-align: center;
+  color: #64748b;
+  font-size: 0.9rem;
+}
+
+.bookmark-selector-error {
+  color: #ef4444;
+}
+
+.bookmark-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bookmark-node {
+  display: flex;
+  flex-direction: column;
+}
+
+.bookmark-item {
+  padding: 4px 0;
+}
+
+.bookmark-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  padding: 6px 8px;
+  border-radius: 4px;
+  transition: background 0.2s;
+}
+
+.bookmark-label:hover {
+  background: #f8fafc;
+}
+
+.bookmark-checkbox {
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.bookmark-title {
+  flex: 1;
+  font-size: 0.9rem;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bookmark-url {
+  font-size: 0.8rem;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 200px;
+}
+
+.bookmark-folder {
+  margin-top: 4px;
+}
+
+.bookmark-folder-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: background 0.2s;
+  user-select: none;
+}
+
+.bookmark-folder-header:hover {
+  background: #f8fafc;
+}
+
+.bookmark-folder-toggle {
+  width: 16px;
+  height: 16px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+.bookmark-folder-name {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+.bookmark-folder-content {
+  margin-left: 22px;
+  margin-top: 4px;
+  padding-left: 8px;
+  border-left: 2px solid #e2e8f0;
+}
+
+/* 移除重複項目按鈕樣式 */
+.remove-duplicates-button {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #0f172a;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.remove-duplicates-button:hover {
+  background: #f8fafc;
+  border-color: #94a3b8;
+}
+
+.remove-duplicates-button:active {
+  background: #f1f5f9;
+}
+
+/* 重複項目移除彈出視窗樣式 */
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10000;
+  padding: 20px;
+}
+
+.duplicate-removal-modal {
+  background: #fff;
+  border-radius: 12px;
+  padding: 24px;
+  max-width: 600px;
+  width: 100%;
+  max-height: 80vh;
+  overflow-y: auto;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+}
+
+.modal-title {
+  margin: 0 0 12px 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.modal-stats {
+  margin-bottom: 16px;
+  padding: 8px 12px;
+  background: #eff6ff;
+  border-radius: 6px;
+  color: #1e40af;
+  font-size: 0.95rem;
+  font-weight: 500;
+}
+
+.duplicates-list {
+  margin-bottom: 20px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.duplicate-item {
+  padding: 12px;
+  margin-bottom: 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #f8fafc;
+}
+
+.duplicate-tab-title {
+  font-weight: 600;
+  color: #0f172a;
+  margin-bottom: 4px;
+  font-size: 0.95rem;
+}
+
+.duplicate-tab-url {
+  font-size: 0.85rem;
+  color: #64748b;
+  margin-bottom: 6px;
+  word-break: break-all;
+}
+
+.duplicate-other-lists {
+  font-size: 0.85rem;
+  color: #475569;
+  font-style: italic;
+}
+
+.modal-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.modal-button {
+  flex: 1;
+  min-width: 120px;
+  padding: 10px 16px;
+  border-radius: 6px;
+  border: none;
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.modal-button-primary {
+  background: #2563eb;
+  color: #fff;
+}
+
+.modal-button-primary:hover {
+  background: #1d4ed8;
+}
+
+.modal-button-primary:active {
+  background: #1e40af;
+}
+
+.modal-button-secondary {
+  background: #f59e0b;
+  color: #fff;
+}
+
+.modal-button-secondary:hover {
+  background: #d97706;
+}
+
+.modal-button-secondary:active {
+  background: #b45309;
+}
+
+.modal-button-cancel {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.modal-button-cancel:hover {
+  background: #e2e8f0;
+}
+
+.modal-button-cancel:active {
+  background: #cbd5e1;
+}
+
 .list-actions {
   margin-bottom: 8px;
   display: flex;
