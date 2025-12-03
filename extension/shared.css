@@ -375,25 +375,10 @@ button:disabled {
   border-left: 2px solid #e2e8f0;
 }
 
-/* 移除重複項目按鈕樣式 */
-.remove-duplicates-button {
-  padding: 6px 12px;
-  border-radius: 6px;
-  border: 1px solid #cbd5e1;
-  background: #fff;
-  color: #0f172a;
-  font-size: 0.9rem;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.remove-duplicates-button:hover {
-  background: #f8fafc;
-  border-color: #94a3b8;
-}
-
-.remove-duplicates-button:active {
-  background: #f1f5f9;
+/* 移除重複項目按鈕樣式（暫時隱藏功能） */
+.remove-duplicates-button,
+.merge-list-button {
+  display: none !important;
 }
 
 /* 重複項目移除彈出視窗樣式 */

@@ -303,17 +303,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
         targetList.tabs.splice(index, 1);
       } else {
-        const found = findTabInList(targetList, urlToDelete);
-        if (!found) {
-          sendResponse({ status: 'error', message: 'Tab not found' });
-          return;
-        }
+      const found = findTabInList(targetList, urlToDelete);
+      if (!found) {
+        sendResponse({ status: 'error', message: 'Tab not found' });
+        return;
+      }
 
-        if (found.isUngrouped) {
-          targetList.ungroupedTabs.splice(found.tabIndex, 1);
+      if (found.isUngrouped) {
+        targetList.ungroupedTabs.splice(found.tabIndex, 1);
         } else if (found.group) {
-          found.group.tabs.splice(found.tabIndex, 1);
-        }
+        found.group.tabs.splice(found.tabIndex, 1);
+      }
       }
 
       saveState()
@@ -591,24 +591,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
       } else {
         // 一般清單使用 groups + ungroupedTabs 結構
-        if (Array.isArray(reorderedGroups)) {
-          list.groups = reorderedGroups.map((group) => ({
-            ...group,
-            pinned: Boolean(group.pinned),
-            tabs: (group.tabs || []).map((tab) => ({
-              ...tab,
-              note: tab.note || '',
-              pinned: Boolean(tab.pinned),
-            })),
-          }));
-        }
-
-        if (Array.isArray(reorderedUngroupedTabs)) {
-          list.ungroupedTabs = reorderedUngroupedTabs.map((tab) => ({
+      if (Array.isArray(reorderedGroups)) {
+        list.groups = reorderedGroups.map((group) => ({
+          ...group,
+          pinned: Boolean(group.pinned),
+          tabs: (group.tabs || []).map((tab) => ({
             ...tab,
             note: tab.note || '',
+              pinned: Boolean(tab.pinned),
+            })),
+        }));
+      }
+
+      if (Array.isArray(reorderedUngroupedTabs)) {
+        list.ungroupedTabs = reorderedUngroupedTabs.map((tab) => ({
+          ...tab,
+          note: tab.note || '',
             pinned: Boolean(tab.pinned),
-          }));
+        }));
         }
       }
 

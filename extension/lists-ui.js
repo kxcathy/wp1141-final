@@ -3341,7 +3341,7 @@ async function openListByMode(list, mode) {
       }
     }
   });
-  
+
   if (!allUrls.length) {
     statusEl.textContent = '清單內沒有有效的分頁';
     return;
@@ -3662,8 +3662,8 @@ async function appendUrlsToCurrentWindowWithGroups(urlsWithGroups) {
       const err = chrome.runtime.lastError;
       if (err) {
         reject(err);
-        return;
-      }
+    return;
+  }
       try {
         const createdTabs = [];
         for (const item of urlsWithGroups) {
@@ -3672,8 +3672,8 @@ async function appendUrlsToCurrentWindowWithGroups(urlsWithGroups) {
               const tabErr = chrome.runtime.lastError;
               if (tabErr) {
                 tabReject(tabErr);
-                return;
-              }
+    return;
+  }
               tabResolve(t);
             });
           });
@@ -3696,7 +3696,7 @@ async function appendUrlsToCurrentWindowWithGroups(urlsWithGroups) {
                 color: item.groupColor,
                 tabIds: []
               });
-            }
+    }
             groupMap.get(item.groupId).tabIds.push(item.tab.id);
           }
         });
@@ -3721,7 +3721,7 @@ async function appendUrlsToCurrentWindowWithGroups(urlsWithGroups) {
                   color: groupInfo.color
                 }, updateResolve);
               });
-            } catch (error) {
+  } catch (error) {
               console.error('建立群組失敗:', error);
             }
           }
