@@ -21,7 +21,7 @@
     "service_worker": "background.js",
     "type": "module"
   },
-  "permissions": ["tabs", "storage", "windows", "contextMenus", "bookmarks"],
+  "permissions": ["tabs", "storage", "windows", "tabGroups", "contextMenus", "bookmarks"],
   "host_permissions": ["<all_urls>"],
   "options_page": "options.html",
   "content_scripts": [

@@ -81,15 +81,46 @@ async function saveState() {
 
 const stateInitialization = loadState().then(async (state) => {
   lists =
-    state.lists?.map((list) => ({
-      ...list,
-      sharedInfo: list.sharedInfo || null,
-      tabs: (list.tabs || []).map((tab) => ({
-        ...tab,
-        note: tab.note || '',
-        pinned: Boolean(tab.pinned)
-      }))
-    })) ?? [];
+    state.lists?.map((list) => {
+      // Migrate old format (tabs array) to new format (groups array)
+      if (list.tabs && !list.groups) {
+        return {
+          ...list,
+          sharedInfo: list.sharedInfo || null,
+          groups: [{
+            id: generateListId(),
+            chromeGroupId: null,
+            name: '未分組',
+            color: 'grey',
+            tabs: (list.tabs || []).map((tab) => ({
+              ...tab,
+              note: tab.note || '',
+              pinned: Boolean(tab.pinned)
+            })),
+            pinned: false
+          }]
+        };
+      }
+      // New format with groups
+      return {
+        ...list,
+        sharedInfo: list.sharedInfo || null,
+        groups: (list.groups || []).map((group) => ({
+          ...group,
+          pinned: Boolean(group.pinned),
+          tabs: (group.tabs || []).map((tab) => ({
+            ...tab,
+            note: tab.note || '',
+            pinned: Boolean(tab.pinned)
+          }))
+        })),
+        ungroupedTabs: (list.ungroupedTabs || []).map((tab) => ({
+          ...tab,
+          note: tab.note || '',
+          pinned: Boolean(tab.pinned)
+        }))
+      };
+    }) ?? [];
   currentListId = state.currentListId;
   
   // 確保暫存清單存在
@@ -125,10 +156,99 @@ chrome.runtime.onInstalled.addListener(() => {
 // 如果 extension 已經安裝，直接註冊選單
 setupContextMenu();
 
+function findTabInList(list, url) {
+  // Check groups first
+  for (const group of list.groups || []) {
+    const tabIndex = group.tabs.findIndex((tab) => tab.url === url);
+    if (tabIndex !== -1) {
+      return { group, tabIndex, tab: group.tabs[tabIndex] };
+    }
+  }
+  // Check ungrouped tabs
+  if (list.ungroupedTabs) {
+    const tabIndex = list.ungroupedTabs.findIndex((tab) => tab.url === url);
+    if (tabIndex !== -1) {
+      return { group: null, tabIndex, tab: list.ungroupedTabs[tabIndex], isUngrouped: true };
+    }
+  }
+  return null;
+}
+
+function findGroupInList(list, groupId) {
+  return list.groups?.find((g) => g.id === groupId) || null;
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === 'create-new-list') {
-    ensureState().then(() => {
-      chrome.tabs.query({ currentWindow: true }, (tabs) => {
+    ensureState().then(async () => {
+      try {
+        const tabs = await chrome.tabs.query({ currentWindow: true });
+        const tabGroups = await chrome.tabGroups.query({ windowId: tabs[0]?.windowId });
+
+        // Create a map of groupId -> group info
+        const groupMap = new Map();
+        tabGroups.forEach((group) => {
+          groupMap.set(group.id, {
+            id: group.id,
+            name: group.title || '未命名群組',
+            color: group.color || 'grey'
+          });
+        });
+
+        // 按照分頁在視窗中的順序排序（確保順序正確）
+        const sortedTabs = [...tabs].sort((a, b) => (a.index || 0) - (b.index || 0));
+
+        // Organize tabs into groups (保持順序)
+        const groupsMap = new Map();
+        const ungroupedTabs = [];
+        
+        // 記錄每個群組第一次出現的位置（用於設置 _insertAfterUngroupedIndex）
+        const groupFirstAppearance = new Map();
+        let ungroupedCount = 0;
+
+        // 按照視覺順序遍歷分頁，建立正確的順序
+        sortedTabs.forEach((tab) => {
+          const tabData = {
+            id: tab.id,
+            title: tab.title,
+            url: tab.url,
+            pinned: Boolean(tab.pinned),
+            note: ''
+          };
+
+          if (tab.groupId !== chrome.tabs.TAB_GROUP_ID_NONE && groupMap.has(tab.groupId)) {
+            const groupId = tab.groupId.toString();
+            if (!groupsMap.has(groupId)) {
+              const groupInfo = groupMap.get(tab.groupId);
+              groupsMap.set(groupId, {
+                id: generateListId(),
+                chromeGroupId: groupId,
+                name: groupInfo.name,
+                color: groupInfo.color,
+                tabs: [],
+                pinned: false,
+                _insertAfterUngroupedIndex: undefined // 稍後會設置
+              });
+              // 記錄群組第一次出現時，前面有多少個未分組分頁
+              groupFirstAppearance.set(groupId, ungroupedCount);
+            }
+            groupsMap.get(groupId).tabs.push(tabData);
+          } else {
+            ungroupedTabs.push(tabData);
+            ungroupedCount++;
+          }
+        });
+
+        // Convert groups map to array and set _insertAfterUngroupedIndex
+        const groups = Array.from(groupsMap.values()).map(group => {
+          const chromeGroupId = group.chromeGroupId;
+          if (groupFirstAppearance.has(chromeGroupId)) {
+            group._insertAfterUngroupedIndex = groupFirstAppearance.get(chromeGroupId);
+          }
+          return group;
+        });
+        
+        // Store ungrouped tabs separately (not in a group)
         const newList = {
           id: generateListId(),
           name: `新清單 ${new Date().toLocaleString('zh-TW', {
@@ -139,25 +259,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           })}`,
           createdAt: Date.now(),
           sharedInfo: null,
-          tabs: tabs.map((tab) => ({
-            id: tab.id,
-            title: tab.title,
-            url: tab.url,
-            pinned: Boolean(tab.pinned),
-            note: ''
-          }))
+          groups: groups,
+          ungroupedTabs: ungroupedTabs
         };
 
         lists.unshift(newList);
         currentListId = newList.id;
 
-        saveState()
-          .then(() => sendResponse({ status: 'ok', list: newList, allLists: lists }))
-          .catch((error) => {
-            console.error('Failed to persist state:', error);
-            sendResponse({ status: 'error', message: '無法儲存資料' });
-          });
-      });
+        await saveState();
+        sendResponse({ status: 'ok', list: newList, allLists: lists });
+      } catch (error) {
+        console.error('Failed to create new list:', error);
+        sendResponse({ status: 'error', message: '無法建立清單' });
+      }
     });
     return true;
   }
@@ -179,14 +293,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
 
-      const index = targetList.tabs.findIndex((tab) => tab.url === urlToDelete);
-      if (index === -1) {
-        sendResponse({ status: 'error', message: 'Tab not found' });
-        return;
-      }
+      const isStashList = targetList.id === STASH_LIST_ID || targetList.isStash === true;
 
-      const isStashList = listId === STASH_LIST_ID;
-      targetList.tabs.splice(index, 1);
+      if (isStashList) {
+        const index = (targetList.tabs || []).findIndex((tab) => tab.url === urlToDelete);
+        if (index === -1) {
+          sendResponse({ status: 'error', message: 'Tab not found' });
+          return;
+        }
+        targetList.tabs.splice(index, 1);
+      } else {
+        const found = findTabInList(targetList, urlToDelete);
+        if (!found) {
+          sendResponse({ status: 'error', message: 'Tab not found' });
+          return;
+        }
+
+        if (found.isUngrouped) {
+          targetList.ungroupedTabs.splice(found.tabIndex, 1);
+        } else if (found.group) {
+          found.group.tabs.splice(found.tabIndex, 1);
+        }
+      }
 
       saveState()
         .then(async () => {
@@ -437,7 +565,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === 'reorder-list-tabs') {
     ensureState().then(async () => {
-      const { listId, tabs: reorderedTabs } = message;
+      const {
+        listId,
+        tabs: reorderedTabs,
+        groups: reorderedGroups,
+        ungroupedTabs: reorderedUngroupedTabs,
+      } = message;
       const list = lists.find((l) => l.id === listId);
 
       if (!list) {
@@ -445,14 +578,39 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
 
-      const isStashList = listId === STASH_LIST_ID;
-      list.tabs = Array.isArray(reorderedTabs)
-        ? reorderedTabs.map((tab) => ({
+      const isStashList = listId === STASH_LIST_ID || list.isStash === true;
+
+      if (isStashList) {
+        // 暫存清單維持扁平 tabs 結構
+        if (Array.isArray(reorderedTabs)) {
+          list.tabs = reorderedTabs.map((tab) => ({
             ...tab,
             note: tab.note || '',
-            pinned: Boolean(tab.pinned)
-          }))
-        : list.tabs;
+            pinned: Boolean(tab.pinned),
+          }));
+        }
+      } else {
+        // 一般清單使用 groups + ungroupedTabs 結構
+        if (Array.isArray(reorderedGroups)) {
+          list.groups = reorderedGroups.map((group) => ({
+            ...group,
+            pinned: Boolean(group.pinned),
+            tabs: (group.tabs || []).map((tab) => ({
+              ...tab,
+              note: tab.note || '',
+              pinned: Boolean(tab.pinned),
+            })),
+          }));
+        }
+
+        if (Array.isArray(reorderedUngroupedTabs)) {
+          list.ungroupedTabs = reorderedUngroupedTabs.map((tab) => ({
+            ...tab,
+            note: tab.note || '',
+            pinned: Boolean(tab.pinned),
+          }));
+        }
+      }
 
       await saveState();
       
@@ -475,7 +633,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === 'add-tab-entry') {
     ensureState().then(() => {
-      const { listId, tab } = message;
+      const { listId, tab, groupId } = message;
       const list = lists.find((l) => l.id === listId);
 
       if (!list) {
@@ -491,7 +649,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         note: tab.note || ''
       };
 
-      list.tabs.push(newTab);
+      // Find target group or add to ungrouped tabs
+      if (groupId) {
+        const targetGroup = findGroupInList(list, groupId);
+        if (!targetGroup) {
+          sendResponse({ status: 'error', message: 'Group not found' });
+          return;
+        }
+        targetGroup.tabs.push(newTab);
+      } else {
+        // Add to ungrouped tabs
+        if (!list.ungroupedTabs) {
+          list.ungroupedTabs = [];
+        }
+        list.ungroupedTabs.push(newTab);
+      }
 
       saveState()
         .then(() =>
@@ -511,15 +683,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === 'update-tab-note') {
     ensureState().then(() => {
-      const { listId, index, note } = message;
+      const { listId, url, note } = message;
       const list = lists.find((l) => l.id === listId);
 
-      if (!list || !Array.isArray(list.tabs) || index < 0 || index >= list.tabs.length) {
+      if (!list) {
+        sendResponse({ status: 'error', message: 'List not found' });
+        return;
+      }
+
+      const found = findTabInList(list, url);
+      if (!found) {
         sendResponse({ status: 'error', message: 'Tab not found' });
         return;
       }
 
-      list.tabs[index].note = note || '';
+      found.tab.note = note || '';
 
       saveState()
         .then(() =>
@@ -532,6 +710,247 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         .catch((error) => {
           console.error('Failed to persist tab note:', error);
           sendResponse({ status: 'error', message: '無法更新備註' });
+        });
+    });
+    return true;
+  }
+
+  if (message?.type === 'toggle-group-pin') {
+    ensureState().then(() => {
+      const { listId, groupId } = message;
+      const list = lists.find((l) => l.id === listId);
+
+      if (!list) {
+        sendResponse({ status: 'error', message: 'List not found' });
+        return;
+      }
+
+      const group = findGroupInList(list, groupId);
+      if (!group) {
+        sendResponse({ status: 'error', message: 'Group not found' });
+        return;
+      }
+
+      group.pinned = !group.pinned;
+
+      saveState()
+        .then(() =>
+          sendResponse({
+            status: 'ok',
+            list,
+            allLists: lists
+          })
+        )
+        .catch((error) => {
+          console.error('Failed to persist group pin:', error);
+          sendResponse({ status: 'error', message: '無法更新群組釘選' });
+        });
+    });
+    return true;
+  }
+
+  if (message?.type === 'delete-group') {
+    ensureState().then(() => {
+      const { listId, groupId } = message;
+      const list = lists.find((l) => l.id === listId);
+
+      if (!list) {
+        sendResponse({ status: 'error', message: 'List not found' });
+        return;
+      }
+
+      const groupIndex = list.groups?.findIndex((g) => g.id === groupId) ?? -1;
+      if (groupIndex === -1) {
+        sendResponse({ status: 'error', message: 'Group not found' });
+        return;
+      }
+
+      list.groups.splice(groupIndex, 1);
+
+      saveState()
+        .then(() =>
+          sendResponse({
+            status: 'ok',
+            list,
+            allLists: lists
+          })
+        )
+        .catch((error) => {
+          console.error('Failed to persist group delete:', error);
+          sendResponse({ status: 'error', message: '無法刪除群組' });
+        });
+    });
+    return true;
+  }
+
+  if (message?.type === 'update-group-name') {
+    ensureState().then(() => {
+      const { listId, groupId, newName } = message;
+      const list = lists.find((l) => l.id === listId);
+
+      if (!list) {
+        sendResponse({ status: 'error', message: 'List not found' });
+        return;
+      }
+
+      const group = findGroupInList(list, groupId);
+      if (!group) {
+        sendResponse({ status: 'error', message: 'Group not found' });
+        return;
+      }
+
+      group.name = newName.trim() || group.name;
+
+      saveState()
+        .then(() =>
+          sendResponse({
+            status: 'ok',
+            list,
+            allLists: lists
+          })
+        )
+        .catch((error) => {
+          console.error('Failed to persist group name:', error);
+          sendResponse({ status: 'error', message: '無法更新群組名稱' });
+        });
+    });
+    return true;
+  }
+
+  if (message?.type === 'update-group-color') {
+    ensureState().then(() => {
+      const { listId, groupId, color } = message;
+      const list = lists.find((l) => l.id === listId);
+
+      if (!list) {
+        sendResponse({ status: 'error', message: 'List not found' });
+        return;
+      }
+
+      const group = findGroupInList(list, groupId);
+      if (!group) {
+        sendResponse({ status: 'error', message: 'Group not found' });
+        return;
+      }
+
+      group.color = color || group.color;
+
+      saveState()
+        .then(() =>
+          sendResponse({
+            status: 'ok',
+            list,
+            allLists: lists
+          })
+        )
+        .catch((error) => {
+          console.error('Failed to persist group color:', error);
+          sendResponse({ status: 'error', message: '無法更新群組顏色' });
+        });
+    });
+    return true;
+  }
+
+  if (message?.type === 'create-group') {
+    ensureState().then(() => {
+      const { listId, name, color } = message;
+      const list = lists.find((l) => l.id === listId);
+
+      if (!list) {
+        sendResponse({ status: 'error', message: 'List not found' });
+        return;
+      }
+
+      // 確保 groups 和 ungroupedTabs 陣列存在
+      if (!list.groups) {
+        list.groups = [];
+      }
+      if (!list.ungroupedTabs) {
+        list.ungroupedTabs = [];
+      }
+
+      // 創建新群組
+      const newGroup = {
+        id: generateListId(),
+        chromeGroupId: null,
+        name: name || '未命名',
+        color: color || 'grey',
+        tabs: [],
+        pinned: false,
+        _insertAfterUngroupedIndex: 0  // 設置為 0，讓群組顯示在最上方（第一個未分組分頁之前）
+      };
+
+      // 將新群組放在最上方（陣列最前面）
+      list.groups.unshift(newGroup);
+
+      saveState()
+        .then(() =>
+          sendResponse({
+            status: 'ok',
+            list,
+            allLists: lists,
+            group: newGroup
+          })
+        )
+        .catch((error) => {
+          console.error('Failed to create group:', error);
+          sendResponse({ status: 'error', message: '無法建立群組' });
+        });
+    });
+    return true;
+  }
+
+  if (message?.type === 'move-tab-to-group') {
+    ensureState().then(() => {
+      const { listId, tabUrl, targetGroupId } = message;
+      const list = lists.find((l) => l.id === listId);
+
+      if (!list) {
+        sendResponse({ status: 'error', message: 'List not found' });
+        return;
+      }
+
+      const found = findTabInList(list, tabUrl);
+      if (!found) {
+        sendResponse({ status: 'error', message: 'Tab not found' });
+        return;
+      }
+
+      // Remove from old location
+      if (found.isUngrouped) {
+        list.ungroupedTabs.splice(found.tabIndex, 1);
+      } else {
+        found.group.tabs.splice(found.tabIndex, 1);
+      }
+
+      // Add to new location
+      if (targetGroupId === null || targetGroupId === undefined) {
+        // Move to ungrouped
+        if (!list.ungroupedTabs) {
+          list.ungroupedTabs = [];
+        }
+        list.ungroupedTabs.push(found.tab);
+      } else {
+        // Move to group
+        const targetGroup = findGroupInList(list, targetGroupId);
+        if (!targetGroup) {
+          sendResponse({ status: 'error', message: 'Target group not found' });
+          return;
+        }
+        targetGroup.tabs.push(found.tab);
+      }
+
+      saveState()
+        .then(() =>
+          sendResponse({
+            status: 'ok',
+            list,
+            allLists: lists
+          })
+        )
+        .catch((error) => {
+          console.error('Failed to persist tab move:', error);
+          sendResponse({ status: 'error', message: '無法移動分頁' });
         });
     });
     return true;

@@ -656,6 +656,16 @@ button:disabled {
 
 .tab-title {
   flex: 1;
+  color: #2563eb;
+  text-decoration: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-title:hover {
+  text-decoration: underline;
 }
 
 .pin-button {
@@ -1136,7 +1146,7 @@ button:disabled {
 
 .custom-id-controls button {
   width: 100%;
-}*** End Patch
+}
 
 .secondary-actions--stack {
   width: 100%;
@@ -1179,6 +1189,16 @@ button:disabled {
 
 .share-status button:hover {
   text-decoration: underline;
+}
+
+/* Virtual tail drop placeholder for tab lists */
+.tab-tail-drop-placeholder {
+  height: 6px;
+}
+
+/* Tail target for groups (bottom of groups list) */
+.group-tail-drop-placeholder {
+  height: 8px;
 }
 
 body[data-view="page"] .tabs-container li.dragging {
@@ -1260,4 +1280,161 @@ body[data-view="page"] .tabs-container li.drag-over {
 
 .merge-list-item.selected .merge-list-item-info {
   color: #475569;
+}
+
+/* Show drop indicator for group header and group tail targets too */
+body[data-view="page"] .group-header.drag-over,
+body[data-view="page"] .group-tail-drop-target.drag-over {
+  outline: 2px dashed #2563eb;
+  outline-offset: 2px;
+}
+
+/* Group styles */
+.groups-container {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.tab-group {
+  border: 2px solid;
+  border-radius: 8px;
+  padding: 12px;
+  background: #fff;
+  transition: box-shadow 0.2s;
+}
+
+.tab-group:hover {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+.tab-group.dragging {
+  opacity: 0.5;
+  border-style: dashed;
+}
+
+.tab-group.drag-over {
+  outline: 2px dashed #2563eb;
+  outline-offset: 2px;
+}
+
+.group-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.group-name {
+  flex: 1;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #0f172a;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-name[contenteditable="true"] {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+  border-radius: 4px;
+  padding: 2px 4px;
+  background: #eff6ff;
+}
+
+.group-color-select-container {
+  flex-shrink: 0;
+}
+
+.group-color-select {
+  padding: 4px 8px 4px 12px;
+  border: 1px solid #cbd5e1;
+  border-left: 4px solid;
+  border-radius: 4px;
+  background: #fff;
+  font-size: 0.85rem;
+  color: #0f172a;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.group-color-select:hover {
+  border-color: #94a3b8;
+  background: #f8fafc;
+}
+
+.group-color-select:focus {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+}
+
+/* 為下拉選單中的選項添加顏色背景 */
+.group-color-select option {
+  padding: 6px 8px;
+  background: #fff;
+}
+
+/* 使用 CSS 變量來為每個選項設置顏色（通過 JavaScript 動態設置） */
+.group-color-select option[data-color="grey"] {
+  color: #9AA0A6;
+}
+
+.group-color-select option[data-color="blue"] {
+  color: #1A73E8;
+}
+
+.group-color-select option[data-color="red"] {
+  color: #EA4335;
+}
+
+.group-color-select option[data-color="yellow"] {
+  color: #FCC934;
+}
+
+.group-color-select option[data-color="green"] {
+  color: #34A853;
+}
+
+.group-color-select option[data-color="pink"] {
+  color: #FB447B;
+}
+
+.group-color-select option[data-color="purple"] {
+  color: #9C27B0;
+}
+
+.group-color-select option[data-color="cyan"] {
+  color: #13B9FD;
+}
+
+.group-color-select option[data-color="orange"] {
+  color: #FF9800;
+}
+
+.tab-group .tabs-container {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tab-group .tabs-container li {
+  margin-bottom: 8px;
+}
+
+.tab-group .tabs-container li:last-child {
+  margin-bottom: 0;
+}
+
+.empty-message {
+  padding: 16px;
+  text-align: center;
+  color: #64748b;
+  font-style: italic;
 }

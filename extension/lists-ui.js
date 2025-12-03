@@ -3,7 +3,7 @@ const listEl = document.getElementById('tabList');
 const captureButton = document.getElementById('captureButton');
 let allLists = [];
 let currentListId = null;
-const collapsedLists = new Set(); // Track which lists are collapsed
+const collapsedLists = new Set(); 
 const viewMode = document.body?.dataset?.view || 'popup';
 const isPageView = viewMode === 'page';
 const openFullPageButton = document.getElementById('openFullPageButton');
@@ -16,7 +16,12 @@ let dragSourceElement = null;
 let currentDropTarget = null;
 let activeAddForm = null;
 let activeAddFormSection = null;
-let captureMode = 'close'; // 'close' | 'keep'
+let captureMode = 'close';
+let autoOpenListId = null;
+let autoOpenHandled = false;
+let autoOpenGroupId = null;
+let autoOpenGroupListId = null;
+let autoOpenGroupHandled = false;
 
 // 暫存清單的特殊 ID（與 background.js 中的 STASH_LIST_ID 一致）
 const STASH_LIST_ID = '__stash__';
@@ -153,14 +158,12 @@ function setupCaptureModeControls() {
   const wrapper = document.createElement('div');
   wrapper.className = 'capture-controls';
 
-  // Move existing button into wrapper
   const parent = captureButton.parentElement;
   if (parent) {
     parent.insertBefore(wrapper, captureButton);
   }
   wrapper.appendChild(captureButton);
 
-  // Build integrated label + mode display inside main button
   const labelSpan = document.createElement('span');
   labelSpan.className = 'capture-main-label';
   labelSpan.textContent = '建立新清單';
@@ -249,9 +252,194 @@ function setupCaptureModeControls() {
   wrapper.appendChild(optionsMenu);
 }
 
+// -----------------------------------------------------------------------------
+// Drag & Drop Core Logic (Visual Order System)
+// -----------------------------------------------------------------------------
+
+function buildVisualOrder(list) {
+  const groups = list.groups || [];
+  const ungroupedTabs = list.ungroupedTabs || [];
+  const visualOrder = [];
+  
+  const sortedGroups = [...groups].sort((a, b) => {
+    if (a.pinned && !b.pinned) return -1;
+    if (!a.pinned && b.pinned) return 1;
+    return 0;
+  });
+  
+  const groupsWithInsertPos = sortedGroups.filter(g => g._insertAfterUngroupedIndex !== undefined);
+  
+  if (groupsWithInsertPos.length > 0) {
+    const insertPoints = groupsWithInsertPos
+      .map((g, idx) => ({ 
+        group: g, 
+        groupIndex: sortedGroups.indexOf(g),
+        pos: g._insertAfterUngroupedIndex 
+      }))
+      .sort((a, b) => a.pos - b.pos);
+    
+    let ungroupedIdx = 0;
+    const renderedGroupIndices = new Set();
+    
+    for (const insertPoint of insertPoints) {
+      while (ungroupedIdx < insertPoint.pos && ungroupedIdx < ungroupedTabs.length) {
+        visualOrder.push({ type: 'tab', data: ungroupedTabs[ungroupedIdx], visualIndex: visualOrder.length });
+        ungroupedIdx++;
+      }
+      if (!renderedGroupIndices.has(insertPoint.groupIndex)) {
+        visualOrder.push({ type: 'group', data: insertPoint.group, visualIndex: visualOrder.length });
+        renderedGroupIndices.add(insertPoint.groupIndex);
+      }
+    }
+    while (ungroupedIdx < ungroupedTabs.length) {
+      visualOrder.push({ type: 'tab', data: ungroupedTabs[ungroupedIdx], visualIndex: visualOrder.length });
+      ungroupedIdx++;
+    }
+    sortedGroups.forEach((group, groupIdx) => {
+      if (!renderedGroupIndices.has(groupIdx)) {
+        visualOrder.push({ type: 'group', data: group, visualIndex: visualOrder.length });
+      }
+    });
+  } else {
+    ungroupedTabs.forEach((tab) => {
+      visualOrder.push({ type: 'tab', data: tab, visualIndex: visualOrder.length });
+    });
+    sortedGroups.forEach((group) => {
+      visualOrder.push({ type: 'group', data: group, visualIndex: visualOrder.length });
+    });
+  }
+  return visualOrder;
+}
+
+/**
+ * [Write] 根據視覺順序，重建未分組列表與群組錨點，並更新群組陣列順序
+ */
+function syncStateFromVisualOrder(list, visualOrder) {
+  const newUngroupedTabs = [];
+  const newGroupsOrder = []; 
+  let currentUngroupedCount = 0;
+
+  visualOrder.forEach((unit) => {
+    if (unit.type === 'tab') {
+      newUngroupedTabs.push(unit.data);
+      currentUngroupedCount++;
+    } else if (unit.type === 'group') {
+      unit.data._insertAfterUngroupedIndex = currentUngroupedCount;
+      newGroupsOrder.push(unit.data);
+    }
+  });
+
+  list.ungroupedTabs = newUngroupedTabs;
+
+  if (list.groups && newGroupsOrder.length === list.groups.length) {
+    list.groups = newGroupsOrder;
+  } else if (list.groups) {
+    const newGroupIds = new Set(newGroupsOrder.map(g => g.id));
+    const missingGroups = list.groups.filter(g => !newGroupIds.has(g.id));
+    list.groups = [...newGroupsOrder, ...missingGroups];
+  }
+}
+
+/**
+ * 核心重構邏輯：根據視覺索引重新排列單元 (第一層排序)
+ */
+async function reorderUnitByVisualIndex(listId, draggedId, draggedType, targetVisualIndex, sourceGroupId = null) {
+  console.log(`%c[Reorder] Start: Type=${draggedType}, ID=${draggedId}, TargetIndex=${targetVisualIndex}`, 'color: #2563eb; font-weight: bold;');
+  
+  const list = allLists.find((l) => l.id === listId);
+  if (!list) return;
+
+  let visualOrder = buildVisualOrder(list);
+  
+  // Debug Log: Before
+  console.log('[Reorder] Order Before:', visualOrder.map((u, i) => `${i}:${u.type === 'tab' ? 'Tab' : 'Grp'}(${u.type==='tab'?u.data.url:u.data.name})`));
+
+  let draggedData = null;
+
+  if (draggedType === 'tab') {
+    if (sourceGroupId === null) {
+      const idx = list.ungroupedTabs.findIndex(t => t.url === draggedId);
+      if (idx !== -1) {
+        draggedData = list.ungroupedTabs[idx];
+      }
+    } else {
+      const group = list.groups.find(g => g.id === sourceGroupId);
+      if (group) {
+        const idx = group.tabs.findIndex(t => t.url === draggedId);
+        if (idx !== -1) {
+          draggedData = group.tabs[idx];
+          group.tabs.splice(idx, 1);
+        }
+      }
+    }
+    
+    const visualIdx = visualOrder.findIndex(u => u.type === 'tab' && u.data.url === draggedId);
+    if (visualIdx !== -1) visualOrder.splice(visualIdx, 1);
+
+  } else if (draggedType === 'group') {
+    const groupIdx = list.groups.findIndex(g => g.id === draggedId);
+    if (groupIdx !== -1) draggedData = list.groups[groupIdx];
+
+    const visualIdx = visualOrder.findIndex(u => u.type === 'group' && u.data.id === draggedId);
+    if (visualIdx !== -1) visualOrder.splice(visualIdx, 1);
+  }
+
+  if (!draggedData) {
+    console.error('[Reorder] Dragged data not found!');
+    return;
+  }
+
+  let insertIndex = Math.min(targetVisualIndex, visualOrder.length);
+  if (insertIndex < 0) insertIndex = 0;
+  
+  visualOrder.splice(insertIndex, 0, { type: draggedType, data: draggedData });
+
+  // Debug Log: After
+  console.log('[Reorder] Order After:', visualOrder.map((u, i) => `${i}:${u.type === 'tab' ? 'Tab' : 'Grp'}(${u.type==='tab'?u.data.url:u.data.name})`));
+
+  syncStateFromVisualOrder(list, visualOrder);
+
+  try {
+    await persistGroupsOrder(listId, list.groups || [], list.ungroupedTabs || []);
+    await fetchAllLists();
+    console.log('%c[Reorder] Success & Persisted', 'color: green;');
+  } catch (error) {
+    console.error('[Reorder] Failed:', error);
+    statusEl.textContent = '無法更新排序';
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Drag Handlers
+// -----------------------------------------------------------------------------
+
 function handleDragStart(event, listId, index) {
   const target = event.currentTarget;
-  dragState = { listId, index };
+  dragState = { listId, index, type: 'tab' };
+  dragSourceElement = target;
+  target.classList.add('dragging');
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('text/plain', '');
+}
+
+function handleGroupDragStart(event, listId, groupId) {
+  const target = event.currentTarget;
+  const actualTarget = event.target;
+  if (actualTarget.closest('li[data-drag-type="tab"]')) {
+    event.preventDefault();
+    return;
+  }
+  dragState = { listId, groupId, type: 'group' };
+  dragSourceElement = target;
+  target.classList.add('dragging');
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('text/plain', '');
+}
+
+function handleTabDragStart(event, listId, groupId, tabUrl) {
+  const target = event.currentTarget;
+  event.stopPropagation();
+  dragState = { listId, groupId, tabUrl, type: 'tab' };
   dragSourceElement = target;
   target.classList.add('dragging');
   event.dataTransfer.effectAllowed = 'move';
@@ -347,6 +535,328 @@ async function handleDrop(event, list) {
     statusEl.textContent = '無法更新分頁排序';
   }
 }
+
+// -----------------------------------------------------------------------------
+// Specialized Drop Handlers
+// -----------------------------------------------------------------------------
+
+async function handleUngroupedTailDrop(event, listId, positionHint = 'end', visualIndex = null) {
+  event.preventDefault();
+  event.stopPropagation();
+
+  const target = event.currentTarget;
+  target.classList.remove('drag-over');
+
+  if (!dragState || dragState.listId !== listId) {
+    clearDragVisuals();
+    return;
+  }
+  if (dragState.type !== 'tab' && dragState.type !== 'group') {
+    clearDragVisuals();
+    return;
+  }
+
+  const list = allLists.find((l) => l.id === listId);
+  if (!list) {
+    clearDragVisuals();
+    return;
+  }
+
+  // 先提取資料 (Fix for null bug)
+  const draggedType = dragState.type;
+  const draggedId = dragState.type === 'tab' ? dragState.tabUrl : dragState.groupId;
+  const sourceGroupId = dragState.groupId;
+
+  let targetKIndex = -1;
+
+  if (visualIndex !== null) {
+    targetKIndex = parseInt(visualIndex, 10);
+    const currentVisualOrder = buildVisualOrder(list);
+    let sourceVisualIdx = -1;
+    
+    if (draggedType === 'tab') {
+        sourceVisualIdx = currentVisualOrder.findIndex(u => u.type === 'tab' && u.data.url === draggedId);
+    } else {
+        sourceVisualIdx = currentVisualOrder.findIndex(u => u.type === 'group' && u.data.id === draggedId);
+    }
+    
+    if (sourceVisualIdx !== -1 && (targetKIndex === sourceVisualIdx || targetKIndex === sourceVisualIdx + 1)) {
+        clearDragVisuals();
+        return; 
+    }
+    
+    if (sourceVisualIdx !== -1 && sourceVisualIdx < targetKIndex) {
+        targetKIndex -= 1;
+    }
+  } else {
+    targetKIndex = buildVisualOrder(list).length;
+  }
+
+  clearDragVisuals();
+
+  await reorderUnitByVisualIndex(
+    listId, 
+    draggedId,
+    draggedType,
+    targetKIndex, 
+    sourceGroupId
+  );
+}
+
+async function handleTabDrop(event, listId, targetGroupId, targetTabUrl) {
+  event.preventDefault();
+  event.stopPropagation();
+  const target = event.currentTarget;
+  target.classList.remove('drag-over');
+
+  if (!dragState || dragState.type !== 'tab' || dragState.listId !== listId) {
+    clearDragVisuals();
+    return;
+  }
+  const list = allLists.find(l => l.id === listId);
+  if (!list) { clearDragVisuals(); return; }
+
+  const draggedTabUrl = dragState.tabUrl;
+  const sourceGroupId = dragState.groupId;
+
+  // Case A: 拖曳到「未分組分頁」(第一層)
+  if (targetGroupId === null) {
+    const visualOrder = buildVisualOrder(list);
+    let targetVisualIndex = visualOrder.findIndex(u => u.type === 'tab' && u.data.url === targetTabUrl);
+    
+    if (targetVisualIndex === -1) { clearDragVisuals(); return; }
+
+    const sourceVisualIdx = visualOrder.findIndex(u => u.type === 'tab' && u.data.url === draggedTabUrl);
+    if (sourceVisualIdx !== -1 && sourceVisualIdx < targetVisualIndex) {
+      targetVisualIndex -= 1;
+    }
+
+    clearDragVisuals();
+
+    await reorderUnitByVisualIndex(
+      listId,
+      draggedTabUrl,
+      'tab',
+      targetVisualIndex,
+      sourceGroupId
+    );
+    return;
+  }
+
+  // Case B: 拖曳到「群組內」(第二層)
+  let sourceTab = null;
+  
+  if (sourceGroupId === null) {
+    const visualOrder = buildVisualOrder(list);
+    const visualIdx = visualOrder.findIndex(u => u.type === 'tab' && u.data.url === draggedTabUrl);
+    
+    if (visualIdx !== -1) {
+      sourceTab = visualOrder[visualIdx].data;
+      visualOrder.splice(visualIdx, 1);
+      syncStateFromVisualOrder(list, visualOrder); 
+    }
+  } else {
+    const sGroup = list.groups.find(g => g.id === sourceGroupId);
+    if (sGroup) {
+      const idx = sGroup.tabs.findIndex(t => t.url === draggedTabUrl);
+      if (idx !== -1) {
+        sourceTab = sGroup.tabs[idx];
+        sGroup.tabs.splice(idx, 1);
+      }
+    }
+  }
+
+  if (!sourceTab) { clearDragVisuals(); return; }
+
+  const targetGroup = list.groups.find(g => g.id === targetGroupId);
+  if (targetGroup) {
+    const targetIndex = targetGroup.tabs.findIndex(t => t.url === targetTabUrl);
+    let insertIndex = targetIndex === -1 ? targetGroup.tabs.length : targetIndex;
+    targetGroup.tabs.splice(insertIndex, 0, sourceTab);
+  }
+
+  clearDragVisuals();
+
+  try {
+    await persistGroupsOrder(listId, list.groups || [], list.ungroupedTabs || []);
+    await fetchAllLists();
+  } catch (error) {
+    console.error('移動分頁失敗:', error);
+    statusEl.textContent = '無法移動分頁';
+  }
+}
+
+async function handleGroupDrop(event, listId, targetGroupId) {
+  event.preventDefault();
+  event.stopPropagation();
+  const target = event.currentTarget;
+  target.classList.remove('drag-over');
+
+  if (!dragState || dragState.type !== 'group' || dragState.listId !== listId) {
+    clearDragVisuals();
+    return;
+  }
+  
+  const list = allLists.find(l => l.id === listId);
+  if (!list) return;
+
+  // 1. 先提取資料 (Fix for null bug)
+  const draggedGroupId = dragState.groupId;
+
+  const visualOrder = buildVisualOrder(list);
+  let targetVisualIndex = visualOrder.findIndex(u => u.type === 'group' && u.data.id === targetGroupId);
+  
+  if (targetVisualIndex === -1) { clearDragVisuals(); return; }
+
+  const sourceVisualIndex = visualOrder.findIndex(u => u.type === 'group' && u.data.id === draggedGroupId);
+  if (sourceVisualIndex !== -1 && sourceVisualIndex < targetVisualIndex) {
+    targetVisualIndex -= 1;
+  }
+
+  clearDragVisuals();
+
+  // 2. 傳入提取的 ID
+  await reorderUnitByVisualIndex(
+    listId,
+    draggedGroupId,
+    'group',
+    targetVisualIndex,
+    null
+  );
+}
+
+async function handleGroupDropOnTab(event, listId, targetGroupId, targetTabUrl) {
+  event.preventDefault();
+  event.stopPropagation();
+  const target = event.currentTarget;
+  target.classList.remove('drag-over');
+
+  if (!dragState || dragState.type !== 'group' || dragState.listId !== listId) {
+    clearDragVisuals();
+    return;
+  }
+  
+  const list = allLists.find(l => l.id === listId);
+  if (!list) return;
+
+  // 1. 先提取資料 (Fix for null bug)
+  const draggedGroupId = dragState.groupId;
+
+  const visualOrder = buildVisualOrder(list);
+  let targetVisualIndex = visualOrder.findIndex(u => u.type === 'tab' && u.data.url === targetTabUrl);
+  
+  if (targetVisualIndex === -1) { clearDragVisuals(); return; }
+  
+  const sourceVisualIndex = visualOrder.findIndex(u => u.type === 'group' && u.data.id === draggedGroupId);
+  if (sourceVisualIndex !== -1 && sourceVisualIndex < targetVisualIndex) {
+    targetVisualIndex -= 1;
+  }
+
+  clearDragVisuals();
+
+  // 2. 傳入提取的 ID
+  await reorderUnitByVisualIndex(
+    listId,
+    draggedGroupId,
+    'group',
+    targetVisualIndex,
+    null
+  );
+}
+
+async function handleGroupTailDrop(event, listId) {
+  event.preventDefault();
+  event.stopPropagation();
+  const target = event.currentTarget;
+  target.classList.remove('drag-over');
+
+  if (!dragState || dragState.type !== 'group' || dragState.listId !== listId) {
+    clearDragVisuals();
+    return;
+  }
+
+  const list = allLists.find(l => l.id === listId);
+  if (!list) return;
+
+  // 1. 先提取資料 (Fix for null bug)
+  const draggedGroupId = dragState.groupId;
+
+  const visualOrder = buildVisualOrder(list);
+  const targetVisualIndex = visualOrder.length; 
+
+  clearDragVisuals();
+
+  // 2. 傳入提取的 ID
+  await reorderUnitByVisualIndex(
+    listId,
+    draggedGroupId,
+    'group',
+    targetVisualIndex,
+    null
+  );
+}
+
+// Special handler for group-internal tail slot
+async function handleGroupTailTabDrop(event, listId, targetGroupId) {
+  event.preventDefault();
+  event.stopPropagation();
+  const target = event.currentTarget;
+  target.classList.remove('drag-over');
+
+  if (!dragState || dragState.type !== 'tab' || dragState.listId !== listId) {
+    clearDragVisuals();
+    return;
+  }
+
+  const list = allLists.find((l) => l.id === listId);
+  if (!list) { clearDragVisuals(); return; }
+
+  const draggedTabUrl = dragState.tabUrl;
+  const sourceGroupId = dragState.groupId;
+  
+  let sourceTab = null;
+
+  if (sourceGroupId === null) {
+    const visualOrder = buildVisualOrder(list);
+    const visualIdx = visualOrder.findIndex(u => u.type === 'tab' && u.data.url === draggedTabUrl);
+    
+    if (visualIdx !== -1) {
+      sourceTab = visualOrder[visualIdx].data;
+      visualOrder.splice(visualIdx, 1);
+      syncStateFromVisualOrder(list, visualOrder);
+    }
+  } else {
+    const sGroup = list.groups.find(g => g.id === sourceGroupId);
+    if (sGroup) {
+      const idx = sGroup.tabs.findIndex(t => t.url === draggedTabUrl);
+      if (idx !== -1) {
+        sourceTab = sGroup.tabs[idx];
+        sGroup.tabs.splice(idx, 1);
+      }
+    }
+  }
+
+  if (!sourceTab) { clearDragVisuals(); return; }
+
+  const targetGroup = list.groups.find(g => g.id === targetGroupId);
+  if (targetGroup) {
+    targetGroup.tabs.push(sourceTab);
+  }
+
+  clearDragVisuals();
+
+  try {
+    await persistGroupsOrder(listId, list.groups || [], list.ungroupedTabs || []);
+    await fetchAllLists();
+  } catch (error) {
+    console.error('移動分頁失敗:', error);
+    statusEl.textContent = '無法移動分頁';
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Other Utilities
+// -----------------------------------------------------------------------------
 
 async function persistTabsOrder(listId, tabs) {
   try {
@@ -465,7 +975,7 @@ async function focusPageAndCloseOtherTabs() {
   });
 }
 
-function createNoteRow(listId, index, tab) {
+function createNoteRow(listId, tab) {
   const container = document.createElement('div');
   container.className = 'note-row';
 
@@ -484,7 +994,7 @@ function createNoteRow(listId, index, tab) {
 
   noteButton.addEventListener('click', (event) => {
     event.stopPropagation();
-    showNoteEditor(listId, index, tab, noteText);
+    showNoteEditor(listId, tab, noteText);
   });
 
   container.appendChild(noteButton);
@@ -492,7 +1002,7 @@ function createNoteRow(listId, index, tab) {
   return container;
 }
 
-function showNoteEditor(listId, index, tab, noteTextEl) {
+function showNoteEditor(listId, tab, noteTextEl) {
   const existing = document.querySelector('.note-editor');
   if (existing) existing.remove();
 
@@ -520,7 +1030,7 @@ function showNoteEditor(listId, index, tab, noteTextEl) {
   confirmBtn.addEventListener('click', async () => {
     const newNote = textarea.value.trim();
     try {
-      await updateTabNote(listId, index, newNote);
+      await updateTabNote(listId, tab.url, newNote);
       noteTextEl.textContent = newNote;
       if (newNote) {
         noteTextEl.classList.remove('tab-note--empty');
@@ -545,11 +1055,11 @@ function showNoteEditor(listId, index, tab, noteTextEl) {
   textarea.focus();
 }
 
-async function updateTabNote(listId, index, note) {
+async function updateTabNote(listId, url, note) {
   const response = await chrome.runtime.sendMessage({
     type: 'update-tab-note',
     listId,
-    index,
+    url,
     note,
   });
 
@@ -559,6 +1069,139 @@ async function updateTabNote(listId, index, note) {
     renderAllLists();
   } else if (response) {
     throw new Error(response.message || '更新備註失敗');
+  }
+}
+
+async function toggleGroupPin(listId, groupId, shouldPin) {
+  const response = await chrome.runtime.sendMessage({
+    type: 'toggle-group-pin',
+    listId,
+    groupId,
+    pinned: shouldPin
+  });
+
+  if (response?.status === 'ok') {
+    allLists = response.allLists;
+    await fetchAllLists();
+  } else {
+    throw new Error(response?.message || '無法更新群組釘選狀態');
+  }
+}
+
+async function deleteGroup(listId, groupId) {
+  const response = await chrome.runtime.sendMessage({
+    type: 'delete-group',
+    listId,
+    groupId
+  });
+
+  if (response?.status === 'ok') {
+    allLists = response.allLists;
+    await fetchAllLists();
+    statusEl.textContent = '已刪除群組';
+  } else {
+    throw new Error(response?.message || '無法刪除群組');
+  }
+}
+
+async function updateGroupName(listId, groupId, newName) {
+  const response = await chrome.runtime.sendMessage({
+    type: 'update-group-name',
+    listId,
+    groupId,
+    newName
+  });
+
+  if (response?.status === 'ok') {
+    allLists = response.allLists;
+    await fetchAllLists();
+  } else {
+    throw new Error(response?.message || '無法更新群組名稱');
+  }
+}
+
+async function updateGroupColor(listId, groupId, color) {
+  const response = await chrome.runtime.sendMessage({
+    type: 'update-group-color',
+    listId,
+    groupId,
+    color
+  });
+
+  if (response?.status === 'ok') {
+    allLists = response.allLists;
+    await fetchAllLists();
+  } else {
+    throw new Error(response?.message || '無法更新群組顏色');
+  }
+}
+
+/**
+ * 處理「未分組頁面」的釘選/取消釘選
+ * 邏輯：將頁面狀態更新後，重新排序陣列：[...已釘選, ...未釘選]
+ */
+async function togglePinForUngroupedTab(listId, tabUrl, shouldPin) {
+  const list = allLists.find((l) => l.id === listId);
+  if (!list) throw new Error('找不到清單');
+
+  // 1. 找出並更新目標分頁狀態
+  const tabIndex = list.ungroupedTabs.findIndex((t) => t.url === tabUrl);
+  if (tabIndex === -1) throw new Error('找不到分頁');
+  
+  list.ungroupedTabs[tabIndex].pinned = shouldPin;
+
+  // 2. 重新排序：已釘選的在最前，未釘選的在後，並保持相對順序
+  // 這完美符合你的需求：
+  // - 新釘選的會排在「原本已釘選」的後面 (因為它原本就在陣列較後方)
+  // - 取消釘選的會排在「所有已釘選」的後面 (成為未釘選的第一個)
+  const pinned = list.ungroupedTabs.filter(t => t.pinned);
+  const unpinned = list.ungroupedTabs.filter(t => !t.pinned);
+  
+  list.ungroupedTabs = [...pinned, ...unpinned];
+
+  // 3. 儲存
+  await persistGroupsOrder(listId, list.groups || [], list.ungroupedTabs);
+  await fetchAllLists();
+}
+
+/**
+ * 處理「群組內頁面」的釘選/取消釘選
+ */
+async function toggleTabPinInGroup(listId, groupId, tabUrl, shouldPin) {
+  const list = allLists.find((l) => l.id === listId);
+  if (!list || !list.groups) throw new Error('找不到清單');
+
+  // 1. 找出群組
+  const group = list.groups.find((g) => g.id === groupId);
+  if (!group) throw new Error('找不到群組');
+
+  // 2. 找出並更新目標分頁狀態
+  const tabIndex = group.tabs.findIndex((t) => t.url === tabUrl);
+  if (tabIndex === -1) throw new Error('找不到分頁');
+
+  group.tabs[tabIndex].pinned = shouldPin;
+
+  // 3. 重新排序：已釘選在前，未釘選在後
+  const pinned = group.tabs.filter(t => t.pinned);
+  const unpinned = group.tabs.filter(t => !t.pinned);
+  
+  group.tabs = [...pinned, ...unpinned];
+
+  // 4. 儲存 (注意：必須同時傳入 ungroupedTabs 以免資料遺失)
+  await persistGroupsOrder(listId, list.groups, list.ungroupedTabs || []);
+  await fetchAllLists();
+}
+
+async function persistGroupsOrder(listId, groups, ungroupedTabs) {
+  const response = await chrome.runtime.sendMessage({
+    type: 'reorder-list-tabs',
+    listId,
+    groups: groups || [],
+    ungroupedTabs: ungroupedTabs || []
+  });
+
+  if (response?.status !== 'ok') {
+    throw new Error(response?.message || '無法儲存排序');
   }
 }
 
@@ -577,7 +1220,7 @@ function parseDurationInputs(daysValue, hoursValue, minutesValue) {
   const parse = (val) => {
     const num = Number(val);
     if (Number.isNaN(num) || num < 0) return 0;
-    return Math.min(num, 999); // reasonable cap
+    return Math.min(num, 999);
   };
 
   const days = parse(daysValue);
@@ -711,6 +1354,133 @@ async function updateSharedList(listId, resultEl, button) {
   }
 }
 
+function statusElFor(listId) {
+  return listEl.querySelector(`.share-status[data-list-id="${listId}"]`);
+}
+
+function setShareStatusEl(resultEl, message, isError = false) {
+  if (!resultEl) return;
+  resultEl.innerHTML = '';
+  resultEl.textContent = message;
+  resultEl.style.color = isError ? '#dc2626' : '#0f172a';
+}
+
+async function publishListFor(listId, publishOptions, resultEl, button) {
+  if (sharePendingMap.get(listId)) return;
+  const list = allLists.find((l) => l.id === listId);
+  if (!list) {
+    setShareStatusEl(resultEl, '找不到該清單', true);
+    return;
+  }
+
+  // 將 groups + ungroupedTabs 攤平成單一 tabs 陣列
+  const allTabs = [
+    ...(list.ungroupedTabs || []),
+    ...((list.groups || []).flatMap((g) => g.tabs || [])),
+  ];
+
+  const websiteList = allTabs
+    .filter((tab) => tab.url)
+    .map((tab) => ({
+      title: tab.title || '未命名分頁',
+      url: tab.url,
+      note: tab.note || '',
+    }));
+
+  if (!websiteList.length) {
+    setShareStatusEl(resultEl, '清單內沒有有效的分頁', true);
+    return;
+  }
+
+  sharePendingMap.set(listId, true);
+  if (button) button.disabled = true;
+  setShareStatusEl(resultEl, '發布中…');
+
+  try {
+    const payload = {
+      websiteList,
+      name: list.name || '分享清單',
+      ...(publishOptions?.customId ? { customId: publishOptions.customId } : {}),
+    };
+
+    if (publishOptions?.expireDuration) {
+      payload.expireDuration = publishOptions.expireDuration;
+    } else if (typeof publishOptions?.expireDays === 'number') {
+      payload.expireDays = publishOptions.expireDays;
+    } else {
+      payload.expireDays = 7;
+    }
+
+    const response = await fetch(getShareApiUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const responseText = await response.text();
+    let result;
+    if (response.headers.get('content-type')?.includes('application/json')) {
+      result = JSON.parse(responseText);
+    }
+
+    if (!response.ok) {
+      const message = result?.error || responseText || '分享失敗';
+      throw new Error(message);
+    }
+
+    if (!result?.success) {
+      throw new Error(result?.error || '分享失敗');
+    }
+
+    const shareUrl = result.data?.url;
+    if (!shareUrl) {
+      throw new Error('未取得分享網址');
+    }
+
+    const shareData = {
+      randomId: result.data.randomId,
+      customId: result.data.customId || '',
+      shareUrl,
+      publishedAt: Date.now(),
+      expireTime: result.data.expireTime ? new Date(result.data.expireTime).getTime() : null,
+    };
+
+    list.sharedInfo = shareData;
+    const listIndex = allLists.findIndex((l) => l.id === listId);
+    if (listIndex !== -1) {
+      allLists[listIndex] = { ...list };
+    }
+
+    chrome.runtime.sendMessage(
+      {
+        type: 'mark-shared-info',
+        listId,
+        sharedInfo: shareData,
+      },
+      (response) => {
+        if (chrome.runtime.lastError) {
+          console.error('Failed to persist shared info:', chrome.runtime.lastError);
+        } else if (response?.status !== 'ok') {
+          console.error('Failed to persist shared info:', response?.message);
+        }
+      }
+    );
+
+    renderShareInfo(resultEl, shareData);
+    if (button) {
+      button.textContent = '重新發布';
+    }
+
+    await fetchAllLists();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '分享失敗';
+    setShareStatusEl(resultEl, message, true);
+  } finally {
+    sharePendingMap.delete(listId);
+    if (button) button.disabled = false;
+  }
+}
+
 function createCustomIdEditor(list) {
   const wrapper = document.createElement('div');
   wrapper.className = 'custom-id-editor';
@@ -795,6 +1565,653 @@ function createCustomIdEditor(list) {
   return wrapper;
 }
 
+function renderGroupsForList(list, isCurrentList = false) {
+  const listId = list.id;
+  const groupsContainer = document.createElement('div');
+  groupsContainer.className = 'groups-container';
+  
+  if (list.tabs && !list.groups) {
+    const ungroupedTabs = list.tabs || [];
+    if (ungroupedTabs.length > 0) {
+      const tabsContainer = renderUngroupedTabs(listId, ungroupedTabs, isCurrentList);
+      groupsContainer.appendChild(tabsContainer);
+    } else {
+      const empty = document.createElement('div');
+      empty.className = 'empty-message';
+      empty.textContent = '目前沒有分頁。';
+      groupsContainer.appendChild(empty);
+    }
+    return groupsContainer;
+  }
+
+  const groups = list.groups || [];
+  const ungroupedTabs = list.ungroupedTabs || [];
+  
+  const hasGroups = groups.some(g => g.tabs && g.tabs.length > 0);
+  if (!hasGroups && ungroupedTabs.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-message';
+    empty.textContent = '目前沒有分頁。';
+    groupsContainer.appendChild(empty);
+    return groupsContainer;
+  }
+
+  const visualOrder = buildVisualOrder(list);
+  
+  if (visualOrder.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-message';
+    empty.textContent = '目前沒有分頁。';
+    groupsContainer.appendChild(empty);
+    return groupsContainer;
+  }
+
+  if (isPageView) {
+    let currentTabBatch = [];
+    let currentTabStartIndex = 0;
+    
+    visualOrder.forEach((unit, index) => {
+      const nextUnit = visualOrder[index + 1];
+      const needsTailSlot = !nextUnit || nextUnit.type === 'group';
+      
+      if (unit.type === 'tab') {
+        currentTabBatch.push(unit.data);
+      } else {
+        if (currentTabBatch.length > 0) {
+          const tabsContainer = renderUngroupedTabs(
+            listId, 
+            currentTabBatch, 
+            isCurrentList, 
+            currentTabStartIndex, 
+            false
+          );
+          groupsContainer.appendChild(tabsContainer);
+          currentTabStartIndex += currentTabBatch.length;
+          currentTabBatch = [];
+          
+          const tailSlotContainer = document.createElement('ul');
+          tailSlotContainer.className = 'tabs-container ungrouped-tabs';
+          const tailSlot = createUngroupedTailSlot(listId, 'between-groups', index);
+          tailSlotContainer.appendChild(tailSlot);
+          groupsContainer.appendChild(tailSlotContainer);
+        }
+        
+        const groupIndex = groups.indexOf(unit.data);
+        const groupElement = renderGroup(listId, unit.data, groupIndex, isCurrentList);
+        groupsContainer.appendChild(groupElement);
+        
+        if (needsTailSlot) {
+          const tailSlotContainer = document.createElement('ul');
+          tailSlotContainer.className = 'tabs-container ungrouped-tabs';
+          const tailSlot = createUngroupedTailSlot(listId, nextUnit ? 'between-groups' : 'end', index + 1);
+          tailSlotContainer.appendChild(tailSlot);
+          groupsContainer.appendChild(tailSlotContainer);
+        }
+      }
+    });
+    
+    if (currentTabBatch.length > 0) {
+      const lastTabVisualIndex = visualOrder.findIndex((u, idx) => 
+        u.type === 'tab' && currentTabBatch.includes(u.data) && 
+        (idx === visualOrder.length - 1 || visualOrder[idx + 1].type !== 'tab')
+      );
+      const hasGroupsAfter = lastTabVisualIndex >= 0 && 
+        visualOrder.some((u, idx) => idx > lastTabVisualIndex && u.type === 'group');
+      
+      const tabsContainer = renderUngroupedTabs(
+        listId, 
+        currentTabBatch, 
+        isCurrentList, 
+        currentTabStartIndex, 
+        !hasGroupsAfter
+      );
+      groupsContainer.appendChild(tabsContainer);
+      
+      if (hasGroupsAfter && lastTabVisualIndex >= 0) {
+        const tailSlotContainer = document.createElement('ul');
+        tailSlotContainer.className = 'tabs-container ungrouped-tabs';
+        const tailSlot = createUngroupedTailSlot(listId, 'between-groups', lastTabVisualIndex + 1);
+        tailSlotContainer.appendChild(tailSlot);
+        groupsContainer.appendChild(tailSlotContainer);
+      }
+    }
+  } else {
+    let currentTabBatch = [];
+    let currentTabStartIndex = 0;
+    
+    visualOrder.forEach((unit) => {
+      if (unit.type === 'tab') {
+        currentTabBatch.push(unit.data);
+      } else {
+        if (currentTabBatch.length > 0) {
+          const tabsContainer = renderUngroupedTabs(
+            listId, 
+            currentTabBatch, 
+            isCurrentList, 
+            currentTabStartIndex, 
+            false
+          );
+          groupsContainer.appendChild(tabsContainer);
+          currentTabStartIndex += currentTabBatch.length;
+          currentTabBatch = [];
+        }
+        const groupIndex = groups.indexOf(unit.data);
+        const groupElement = renderGroup(listId, unit.data, groupIndex, isCurrentList);
+        groupsContainer.appendChild(groupElement);
+      }
+    });
+    
+    if (currentTabBatch.length > 0) {
+      const tabsContainer = renderUngroupedTabs(
+        listId, 
+        currentTabBatch, 
+        isCurrentList, 
+        currentTabStartIndex, 
+        true
+      );
+      groupsContainer.appendChild(tabsContainer);
+    }
+  }
+
+  if (isPageView && groups.length > 0) {
+    const groupTailDrop = document.createElement('div');
+    groupTailDrop.className = 'group-tail-drop-target';
+
+    const placeholder = document.createElement('div');
+    placeholder.className = 'group-tail-drop-placeholder';
+    groupTailDrop.appendChild(placeholder);
+
+    groupTailDrop.addEventListener('dragover', (event) => {
+      if (dragState && dragState.type === 'group') {
+        event.preventDefault();
+        event.stopPropagation();
+        handleDragOver(event);
+      }
+    });
+
+    groupTailDrop.addEventListener('dragenter', (event) => {
+      if (dragState && dragState.type === 'group') {
+        event.preventDefault();
+        event.stopPropagation();
+        handleDragEnter(event);
+      }
+    });
+
+    groupTailDrop.addEventListener('drop', (event) => {
+      if (dragState && dragState.type === 'group') {
+        handleGroupTailDrop(event, listId);
+      }
+    });
+
+    groupsContainer.appendChild(groupTailDrop);
+  }
+
+  return groupsContainer;
+}
+
+function createUngroupedTailSlot(listId, positionHint = 'end', visualIndex = null) {
+  const tailDropItem = document.createElement('li');
+  tailDropItem.className = 'tab-tail-drop-target';
+  tailDropItem.dataset.positionHint = positionHint;
+  if (visualIndex !== null) {
+    tailDropItem.dataset.visualIndex = visualIndex;
+  }
+
+  const placeholder = document.createElement('div');
+  placeholder.className = 'tab-tail-drop-placeholder';
+  tailDropItem.appendChild(placeholder);
+
+  const isAllowed = () => dragState && (dragState.type === 'tab' || dragState.type === 'group');
+
+  tailDropItem.addEventListener('dragover', (event) => {
+    if (isAllowed()) {
+      event.preventDefault();
+      event.stopPropagation();
+      handleDragOver(event);
+    }
+  });
+
+  tailDropItem.addEventListener('dragenter', (event) => {
+    if (isAllowed()) {
+      event.preventDefault();
+      event.stopPropagation();
+      handleDragEnter(event);
+    }
+  });
+
+  tailDropItem.addEventListener('drop', (event) => {
+    if (isAllowed()) {
+      const visualIndex = tailDropItem.dataset.visualIndex ? 
+        parseInt(tailDropItem.dataset.visualIndex, 10) : null;
+      handleUngroupedTailDrop(event, listId, positionHint, visualIndex);
+    }
+  });
+
+  return tailDropItem;
+}
+
+function renderUngroupedTabs(listId, tabs, isCurrentList, startIndex = 0, includeTailSlot = true) {
+  const container = document.createElement('ul');
+  container.className = 'tabs-container ungrouped-tabs';
+  
+  tabs.forEach((tab, index) => {
+    const item = renderTabInGroup(listId, null, tab, startIndex + index, isCurrentList);
+    container.appendChild(item);
+  });
+
+  if (isPageView && includeTailSlot) {
+    const tailSlot = createUngroupedTailSlot(listId);
+    container.appendChild(tailSlot);
+  }
+
+  return container;
+}
+
+function renderGroup(listId, group, groupIndex, isCurrentList) {
+  const groupDiv = document.createElement('div');
+  groupDiv.className = 'tab-group';
+  groupDiv.dataset.groupId = group.id;
+  groupDiv.dataset.dragType = 'group';
+  groupDiv.style.borderColor = getChromeGroupColor(group.color);
+  
+  if (isPageView) {
+    groupDiv.draggable = true;
+    groupDiv.addEventListener('dragstart', (e) => handleGroupDragStart(e, listId, group.id));
+    groupDiv.addEventListener('dragend', () => clearDragVisuals());
+    
+    groupDiv.addEventListener('dragover', (e) => {
+      if (dragState && dragState.type === 'tab') return;
+      if (dragState && dragState.type === 'group') e.preventDefault();
+    });
+    groupDiv.addEventListener('dragenter', (e) => {
+      if (dragState && dragState.type === 'tab') return;
+      if (dragState && dragState.type === 'group') e.preventDefault();
+    });
+    groupDiv.addEventListener('drop', (e) => {
+      if (dragState && dragState.type === 'tab') return;
+      if (dragState && dragState.type === 'group') {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    });
+  }
+
+  const groupHeader = document.createElement('div');
+  groupHeader.className = 'group-header';
+  groupHeader.dataset.dragType = 'group';
+  
+  if (isPageView) {
+    groupHeader.draggable = true;
+    groupHeader.addEventListener('dragstart', (e) => handleGroupDragStart(e, listId, group.id));
+    groupHeader.addEventListener('dragend', () => clearDragVisuals());
+
+    groupHeader.addEventListener('dragover', (e) => {
+      if (dragState && dragState.type === 'group') {
+        e.preventDefault();
+        e.stopPropagation();
+        handleDragOver(e);
+      }
+    });
+    groupHeader.addEventListener('dragenter', (e) => {
+      if (dragState && dragState.type === 'group') {
+        e.preventDefault();
+        e.stopPropagation();
+        handleDragEnter(e);
+      }
+    });
+    groupHeader.addEventListener('drop', (e) => {
+      if (dragState && dragState.type === 'group') {
+        handleGroupDrop(e, listId, group.id);
+      }
+    });
+  }
+  
+  // 移除群組標題的釘選按鈕（不再支援群組釘選）
+
+  const groupName = document.createElement('h4');
+  groupName.className = 'group-name';
+  groupName.textContent = group.name;
+  if (isPageView) {
+    groupName.contentEditable = true;
+    groupName.addEventListener('blur', async () => {
+      const newName = groupName.textContent.trim();
+      if (newName && newName !== group.name) {
+        try {
+          await updateGroupName(listId, group.id, newName);
+        } catch (error) {
+          console.error('更新群組名稱失敗:', error);
+          groupName.textContent = group.name;
+        }
+      } else {
+        groupName.textContent = group.name;
+      }
+    });
+    groupName.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        groupName.blur();
+      } else if (e.key === 'Escape') {
+        groupName.textContent = group.name;
+        groupName.blur();
+      }
+    });
+  }
+  groupHeader.appendChild(groupName);
+
+  if (isPageView) {
+    // 添加顏色選擇下拉選單
+    const colorSelect = createGroupColorSelect(listId, group, groupDiv);
+    groupHeader.appendChild(colorSelect);
+    
+    // 添加開啟群組按鈕
+    const list = allLists.find((l) => l.id === listId);
+    if (list) {
+      const openGroupControl = createOpenGroupControl(list, group);
+      groupHeader.appendChild(openGroupControl);
+    }
+    
+    const deleteButton = document.createElement('button');
+    deleteButton.type = 'button';
+    deleteButton.className = 'delete-button';
+    deleteButton.setAttribute('aria-label', '刪除群組');
+    deleteButton.textContent = '🗑️';
+    deleteButton.title = '刪除群組';
+    deleteButton.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (confirm('確定要刪除此群組？此操作將移除群組內所有分頁資料。')) {
+        try {
+          await deleteGroup(listId, group.id);
+        } catch (error) {
+          console.error('刪除群組失敗:', error);
+          statusEl.textContent = '無法刪除群組';
+        }
+      }
+    });
+    groupHeader.appendChild(deleteButton);
+  }
+
+  groupDiv.appendChild(groupHeader);
+
+  const tabsContainer = document.createElement('ul');
+  tabsContainer.className = 'tabs-container';
+  
+  const sortedTabs = [...(group.tabs || [])].sort((a, b) => {
+    if (a.pinned && !b.pinned) return -1;
+    if (!a.pinned && b.pinned) return 1;
+    return 0;
+  });
+
+  sortedTabs.forEach((tab, tabIndex) => {
+    const tabElement = renderTabInGroup(listId, group.id, tab, tabIndex, isCurrentList);
+    tabsContainer.appendChild(tabElement);
+  });
+
+  if (isPageView) {
+    const tailDropItem = document.createElement('li');
+    tailDropItem.className = 'tab-tail-drop-target';
+
+    const placeholder = document.createElement('div');
+    placeholder.className = 'tab-tail-drop-placeholder';
+    tailDropItem.appendChild(placeholder);
+
+    tailDropItem.addEventListener('dragover', (event) => {
+      if (dragState && dragState.type === 'tab') {
+        event.preventDefault();
+        event.stopPropagation();
+        handleDragOver(event);
+      }
+    });
+
+    tailDropItem.addEventListener('dragenter', (event) => {
+      if (dragState && dragState.type === 'tab') {
+        event.preventDefault();
+        event.stopPropagation();
+        handleDragEnter(event);
+      }
+    });
+
+    tailDropItem.addEventListener('drop', (event) => {
+      if (dragState && dragState.type === 'tab') {
+        handleGroupTailTabDrop(event, listId, group.id);
+      }
+    });
+
+    tabsContainer.appendChild(tailDropItem);
+  }
+
+  groupDiv.appendChild(tabsContainer);
+  return groupDiv;
+}
+
+function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList) {
+  const item = document.createElement('li');
+  item.dataset.dragType = 'tab';
+  if (isPageView) {
+    item.draggable = true;
+    item.dataset.tabUrl = tab.url;
+    item.dataset.groupId = groupId || 'ungrouped';
+    item.addEventListener('dragstart', (e) => handleTabDragStart(e, listId, groupId, tab.url));
+    item.addEventListener('dragend', () => clearDragVisuals());
+    item.addEventListener('dragover', (e) => {
+      if (dragState && (dragState.type === 'tab' || dragState.type === 'group')) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleDragOver(e);
+      }
+    });
+    item.addEventListener('dragenter', (e) => {
+      if (dragState && (dragState.type === 'tab' || dragState.type === 'group')) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleDragEnter(e);
+      }
+    });
+    item.addEventListener('drop', (e) => {
+      if (dragState && dragState.type === 'tab') {
+        handleTabDrop(e, listId, groupId, tab.url);
+      } else if (dragState && dragState.type === 'group') {
+        handleGroupDropOnTab(e, listId, groupId, tab.url);
+      }
+    });
+  }
+
+  const titleRow = document.createElement('div');
+  titleRow.className = 'tab-title-row';
+
+  // 只在未分組分頁顯示釘選按鈕
+  if (isPageView && (groupId === null || groupId === 'ungrouped')) {
+    const pinButton = document.createElement('button');
+    pinButton.type = 'button';
+    pinButton.className = 'pin-button';
+    pinButton.setAttribute('aria-label', '釘選分頁');
+    pinButton.textContent = '📌';
+    
+    // 樣式：如果已釘選，加上 active class
+    if (tab.pinned) {
+      pinButton.classList.add('pin-button--active');
+    }
+    
+    pinButton.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        await togglePinForUngroupedTab(listId, tab.url, !tab.pinned);
+      } catch (error) {
+        console.error('更新釘選狀態失敗:', error);
+        statusEl.textContent = '無法更新釘選狀態';
+      }
+    });
+    titleRow.appendChild(pinButton);
+  }
+
+  // 將分頁名稱改成超連結
+  const title = document.createElement('a');
+  title.className = 'tab-title';
+  title.href = tab.url || '#';
+  title.target = '_blank';
+  title.rel = 'noreferrer';
+  title.textContent = `${tabIndex + 1}. ${tab.title || '未命名分頁'}`;
+  titleRow.appendChild(title);
+  
+  // 複製按鈕
+  const copyButton = document.createElement('button');
+  copyButton.className = 'copy-button';
+  copyButton.setAttribute('aria-label', '複製網址');
+  copyButton.textContent = '📋';
+  copyButton.title = '複製網址';
+  
+  copyButton.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (tab.url) {
+      try {
+        await navigator.clipboard.writeText(tab.url);
+        copyButton.textContent = '✓';
+        copyButton.title = '已複製！';
+        setTimeout(() => {
+          copyButton.textContent = '📋';
+          copyButton.title = '複製網址';
+        }, 1500);
+      } catch (error) {
+        console.error('複製失敗:', error);
+        copyButton.textContent = '✗';
+        setTimeout(() => {
+          copyButton.textContent = '📋';
+        }, 1500);
+      }
+    }
+  });
+  titleRow.appendChild(copyButton);
+  
+  // 刪除按鈕
+  const deleteButton = document.createElement('button');
+  deleteButton.className = 'delete-button';
+  deleteButton.setAttribute('aria-label', '刪除分頁');
+  deleteButton.textContent = '🗑️';
+  deleteButton.title = '刪除分頁';
+  
+  deleteButton.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    try {
+      const response = await chrome.runtime.sendMessage({ 
+        type: 'delete-tab', 
+        url: tab.url,
+        listId: listId
+      });
+      if (response?.status === 'ok') {
+        await fetchAllLists();
+        statusEl.textContent = '已刪除分頁';
+      } else {
+        statusEl.textContent = '刪除失敗';
+      }
+    } catch (error) {
+      console.error('刪除失敗:', error);
+      statusEl.textContent = '無法刪除分頁';
+    }
+  });
+  titleRow.appendChild(deleteButton);
+  
+  item.appendChild(titleRow);
+
+  if (isPageView) {
+    const noteRow = createNoteRow(listId, tab);
+    if (noteRow) {
+      item.appendChild(noteRow);
+    }
+  }
+  
+  return item;
+}
+
+function getChromeGroupColor(color) {
+  const colorMap = {
+    grey: '#9AA0A6',
+    blue: '#1A73E8',
+    red: '#EA4335',
+    yellow: '#FCC934',
+    green: '#34A853',
+    pink: '#FB447B',
+    purple: '#9C27B0',
+    cyan: '#13B9FD',
+    orange: '#FF9800'
+  };
+  return colorMap[color] || colorMap.grey;
+}
+
+function getChromeGroupColorNames() {
+  return ['grey', 'blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange'];
+}
+
+function getChromeGroupColorLabel(color) {
+  const labelMap = {
+    grey: '灰色',
+    blue: '藍色',
+    red: '紅色',
+    yellow: '黃色',
+    green: '綠色',
+    pink: '粉紅色',
+    purple: '紫色',
+    cyan: '青色',
+    orange: '橙色'
+  };
+  return labelMap[color] || color;
+}
+
+function createGroupColorSelect(listId, group, groupDiv) {
+  const container = document.createElement('div');
+  container.className = 'group-color-select-container';
+  
+  const select = document.createElement('select');
+  select.className = 'group-color-select';
+  select.title = '選擇群組顏色';
+  
+  const currentColor = group.color || 'grey';
+  const colors = getChromeGroupColorNames();
+  
+  colors.forEach((color) => {
+    const option = document.createElement('option');
+    option.value = color;
+    option.dataset.color = color;
+    // 在文字前添加顏色方塊字符，並設置顏色
+    const colorSquare = '■';
+    option.textContent = `${colorSquare} ${getChromeGroupColorLabel(color)}`;
+    option.style.color = getChromeGroupColor(color);
+    option.style.fontWeight = '500';
+    if (color === currentColor) {
+      option.selected = true;
+    }
+    select.appendChild(option);
+  });
+  
+  // 更新選單顯示的顏色指示器
+  const updateColorIndicator = () => {
+    const selectedColor = select.value;
+    select.style.borderLeftColor = getChromeGroupColor(selectedColor);
+    select.style.borderLeftWidth = '4px';
+    select.style.borderLeftStyle = 'solid';
+  };
+  
+  updateColorIndicator();
+  
+  select.addEventListener('change', async (e) => {
+    e.stopPropagation();
+    const newColor = select.value;
+    try {
+      await updateGroupColor(listId, group.id, newColor);
+      // 更新群組邊框顏色
+      groupDiv.style.borderColor = getChromeGroupColor(newColor);
+      updateColorIndicator();
+    } catch (error) {
+      console.error('更新群組顏色失敗:', error);
+      statusEl.textContent = '無法更新群組顏色';
+      // 恢復原來的選項
+      select.value = currentColor;
+      updateColorIndicator();
+    }
+  });
+  
+  container.appendChild(select);
+  return container;
+}
+
 function renderTabsForList(list, isCurrentList = false) {
   const tabs = list.tabs || [];
   const listId = list.id;
@@ -876,6 +2293,7 @@ function renderTabsForList(list, isCurrentList = false) {
     const titleRow = document.createElement('div');
     titleRow.className = 'tab-title-row';
 
+    // 只在未分組分頁顯示釘選按鈕（此函數處理的是舊格式，所有分頁都是未分組的）
     if (isPageView) {
       const pinButton = document.createElement('button');
       pinButton.type = 'button';
@@ -897,21 +2315,16 @@ function renderTabsForList(list, isCurrentList = false) {
       titleRow.appendChild(pinButton);
     }
 
-    const title = document.createElement('span');
+    // 將分頁名稱改成超連結
+    const title = document.createElement('a');
     title.className = 'tab-title';
+    title.href = tab.url || '#';
+    title.target = '_blank';
+    title.rel = 'noreferrer';
     title.textContent = `${index + 1}. ${tab.title || '未命名分頁'}`;
     titleRow.appendChild(title);
     
-    const urlContainer = document.createElement('div');
-    urlContainer.className = 'url-container';
-    
-    const urlLink = document.createElement('a');
-    urlLink.className = 'tab-url';
-    urlLink.href = tab.url || '#';
-    urlLink.target = '_blank';
-    urlLink.rel = 'noreferrer';
-    urlLink.textContent = tab.url || '';
-    
+    // 複製按鈕
     const copyButton = document.createElement('button');
     copyButton.className = 'copy-button';
     copyButton.setAttribute('aria-label', '複製網址');
@@ -938,11 +2351,9 @@ function renderTabsForList(list, isCurrentList = false) {
         }
       }
     });
+    titleRow.appendChild(copyButton);
     
-    urlContainer.appendChild(urlLink);
-    urlContainer.appendChild(copyButton);
-    
-    // Add delete button for all lists
+    // 刪除按鈕
     const deleteButton = document.createElement('button');
     deleteButton.className = 'delete-button';
     deleteButton.setAttribute('aria-label', '刪除分頁');
@@ -968,11 +2379,9 @@ function renderTabsForList(list, isCurrentList = false) {
         statusEl.textContent = '無法刪除分頁';
       }
     });
-    
-    urlContainer.appendChild(deleteButton);
+    titleRow.appendChild(deleteButton);
     
     item.appendChild(titleRow);
-    item.appendChild(urlContainer);
 
     if (isPageView) {
       const noteRow = createNoteRow(listId, index, tab);
@@ -982,6 +2391,30 @@ function renderTabsForList(list, isCurrentList = false) {
     }
     tabsContainer.appendChild(item);
   });
+
+  if (isPageView && tabs.length > 0) {
+    const tailDropItem = document.createElement('li');
+    tailDropItem.className = 'tab-tail-drop-target';
+    tailDropItem.dataset.index = String(tabs.length);
+
+    const placeholder = document.createElement('div');
+    placeholder.className = 'tab-tail-drop-placeholder';
+    tailDropItem.appendChild(placeholder);
+
+    tailDropItem.addEventListener('dragover', (event) => {
+      handleDragOver(event);
+    });
+
+    tailDropItem.addEventListener('dragenter', (event) => {
+      handleDragEnter(event);
+    });
+
+    tailDropItem.addEventListener('drop', (event) => {
+      handleDrop(event, list);
+    });
+
+    tabsContainer.appendChild(tailDropItem);
+  }
   
   return tabsContainer;
 }
@@ -994,7 +2427,6 @@ function createEditableListName(listId, currentName, isCurrentList) {
   const list = allLists.find((l) => l.id === listId);
   const isStash = isStashList(list);
   
-  // Collapse/expand toggle button
   const toggleButton = document.createElement('button');
   toggleButton.className = 'collapse-button';
   toggleButton.setAttribute('aria-label', '收合/展開清單');
@@ -1004,20 +2436,21 @@ function createEditableListName(listId, currentName, isCurrentList) {
   
   toggleButton.addEventListener('click', (e) => {
     e.stopPropagation();
-    // Find the tabs container for this list
     const listSection = toggleButton.closest('.list-section');
+    const groupsContainer = listSection?.querySelector('.groups-container');
     const tabsContainer = listSection?.querySelector('.tabs-container');
+    const container = groupsContainer || tabsContainer;
     
     if (collapsedLists.has(listId)) {
       collapsedLists.delete(listId);
       toggleButton.textContent = '▼';
       toggleButton.title = '收合清單';
-      if (tabsContainer) tabsContainer.style.display = '';
+      if (container) container.style.display = '';
     } else {
       collapsedLists.add(listId);
       toggleButton.textContent = '▶';
       toggleButton.title = '展開清單';
-      if (tabsContainer) tabsContainer.style.display = 'none';
+      if (container) container.style.display = 'none';
     }
   });
   
@@ -1229,450 +2662,6 @@ function createDeleteListButton(list, listSection) {
   return button;
 }
 
-// 建立「移除重複項目」按鈕
-function createRemoveDuplicatesButton(list, listSection) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'remove-duplicates-button';
-  button.textContent = '移除重複項目';
-  button.title = '檢查並移除與其他清單重複的分頁';
-  
-  button.addEventListener('click', async (event) => {
-    event.stopPropagation();
-    
-    // 檢查重複項目
-    const result = findDuplicateTabs(list.id);
-    
-    if (result.totalCount === 0) {
-      statusEl.textContent = '沒有重複項目';
-      return;
-    }
-    
-    // 顯示確認彈出視窗
-    showDuplicateRemovalModal(result, list.id);
-  });
-  
-  return button;
-}
-
-// 建立「合併清單」按鈕
-function createMergeListButton(list, listSection) {
-  // 暫存清單不顯示合併按鈕
-  if (isStashList(list)) {
-    return document.createElement('div'); // 返回空元素以保持佈局
-  }
-  
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'merge-list-button';
-  button.textContent = '合併清單';
-  button.title = '將此清單與其他清單合併';
-  
-  button.addEventListener('click', (event) => {
-    event.stopPropagation();
-    showMergeListModal(list.id);
-  });
-  
-  return button;
-}
-
-// 顯示合併清單彈出視窗
-function showMergeListModal(sourceListId) {
-  // 如果已經有彈出視窗，先移除
-  const existingModal = document.querySelector('.merge-list-modal');
-  if (existingModal) {
-    existingModal.closest('.modal-overlay')?.remove();
-  }
-
-  // 取得來源清單
-  const sourceList = allLists.find((l) => l.id === sourceListId);
-  if (!sourceList) {
-    statusEl.textContent = '找不到來源清單';
-    return;
-  }
-
-  // 檢查來源清單是否有分頁
-  if (!sourceList.tabs || sourceList.tabs.length === 0) {
-    statusEl.textContent = '來源清單為空，無法合併';
-    return;
-  }
-
-  // 過濾出可合併的清單（排除暫存清單和來源清單本身）
-  const availableLists = allLists.filter((list) => {
-    return !isStashList(list) && list.id !== sourceListId;
-  });
-
-  if (availableLists.length === 0) {
-    statusEl.textContent = '沒有可合併的清單';
-    return;
-  }
-
-  // 建立遮罩層
-  const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay';
-  
-  // 建立彈出視窗
-  const modal = document.createElement('div');
-  modal.className = 'merge-list-modal';
-  
-  // 標題
-  const title = document.createElement('h3');
-  title.className = 'modal-title';
-  title.textContent = '選擇要合併的清單';
-  modal.appendChild(title);
-  
-  // 說明文字
-  const description = document.createElement('div');
-  description.className = 'modal-description';
-  description.textContent = `將「${sourceList.name || '未命名清單'}」與以下清單合併：`;
-  modal.appendChild(description);
-  
-  // 清單選項容器
-  const listsContainer = document.createElement('div');
-  listsContainer.className = 'merge-list-options';
-  
-  let selectedTargetId = null;
-  
-  // 操作按鈕容器（先建立按鈕，以便在事件處理器中引用）
-  const actions = document.createElement('div');
-  actions.className = 'modal-actions';
-  
-  const mergeToTargetButton = document.createElement('button');
-  mergeToTargetButton.type = 'button';
-  mergeToTargetButton.className = 'modal-button modal-button-primary';
-  mergeToTargetButton.textContent = '合併過去';
-  mergeToTargetButton.title = '將此清單的分頁合併到選中的清單';
-  mergeToTargetButton.disabled = true;
-  mergeToTargetButton.addEventListener('click', async () => {
-    if (!selectedTargetId) {
-      statusEl.textContent = '請先選擇要合併的清單';
-      return;
-    }
-    closeModal();
-    await handleMergeLists(sourceListId, selectedTargetId, 'merge-to-target');
-  });
-  
-  const mergeToSourceButton = document.createElement('button');
-  mergeToSourceButton.type = 'button';
-  mergeToSourceButton.className = 'modal-button modal-button-secondary';
-  mergeToSourceButton.textContent = '合併回來';
-  mergeToSourceButton.title = '將選中清單的分頁合併到此清單';
-  mergeToSourceButton.disabled = true;
-  mergeToSourceButton.addEventListener('click', async () => {
-    if (!selectedTargetId) {
-      statusEl.textContent = '請先選擇要合併的清單';
-      return;
-    }
-    closeModal();
-    await handleMergeLists(sourceListId, selectedTargetId, 'merge-to-source');
-  });
-  
-  const cancelButton = document.createElement('button');
-  cancelButton.type = 'button';
-  cancelButton.className = 'modal-button modal-button-cancel';
-  cancelButton.textContent = '取消';
-  
-  // 顯示每個可合併的清單
-  availableLists.forEach((list) => {
-    const listItem = document.createElement('div');
-    listItem.className = 'merge-list-item';
-    listItem.dataset.listId = list.id;
-    
-    const listName = document.createElement('div');
-    listName.className = 'merge-list-item-name';
-    listName.textContent = list.name || '未命名清單';
-    listItem.appendChild(listName);
-    
-    const listInfo = document.createElement('div');
-    listInfo.className = 'merge-list-item-info';
-    const tabCount = list.tabs ? list.tabs.length : 0;
-    listInfo.textContent = `${tabCount} 個分頁`;
-    listItem.appendChild(listInfo);
-    
-    // 點擊選擇清單
-    listItem.addEventListener('click', () => {
-      // 移除其他項目的選中狀態
-      listsContainer.querySelectorAll('.merge-list-item').forEach((item) => {
-        item.classList.remove('selected');
-      });
-      // 標記當前選中
-      listItem.classList.add('selected');
-      selectedTargetId = list.id;
-      
-      // 啟用合併按鈕
-      mergeToTargetButton.disabled = false;
-      mergeToSourceButton.disabled = false;
-    });
-    
-    listsContainer.appendChild(listItem);
-  });
-  
-  modal.appendChild(listsContainer);
-  
-  // 設定取消按鈕的事件處理器
-  cancelButton.addEventListener('click', () => {
-    closeModal();
-  });
-  
-  actions.appendChild(mergeToTargetButton);
-  actions.appendChild(mergeToSourceButton);
-  actions.appendChild(cancelButton);
-  modal.appendChild(actions);
-  
-  // 關閉彈出視窗的函數
-  const closeModal = () => {
-    overlay.remove();
-    modal.remove();
-    document.removeEventListener('keydown', handleEscKey);
-  };
-  
-  // 點擊遮罩層關閉
-  overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) {
-      closeModal();
-    }
-  });
-  
-  // ESC 鍵關閉
-  const handleEscKey = (e) => {
-    if (e.key === 'Escape') {
-      closeModal();
-    }
-  };
-  document.addEventListener('keydown', handleEscKey);
-  
-  // 添加到頁面
-  overlay.appendChild(modal);
-  document.body.appendChild(overlay);
-}
-
-// 處理合併清單的邏輯
-async function handleMergeLists(sourceListId, targetListId, mergeDirection) {
-  // 取得來源和目標清單資訊（用於顯示訊息）
-  const sourceList = allLists.find((l) => l.id === sourceListId);
-  const targetList = allLists.find((l) => l.id === targetListId);
-  
-  if (!sourceList || !targetList) {
-    statusEl.textContent = '找不到清單';
-    return;
-  }
-  
-  statusEl.textContent = '合併中...';
-  
-  try {
-    const response = await chrome.runtime.sendMessage({
-      type: 'merge-lists',
-      sourceListId,
-      targetListId,
-      mergeDirection
-    });
-    
-    if (response?.status === 'ok') {
-      // 更新清單資料
-      if (response.lists) {
-        allLists = response.lists;
-        if (response.currentListId !== undefined) {
-          currentListId = response.currentListId;
-        }
-      }
-      
-      // 顯示成功訊息
-      const sourceName = sourceList.name || '未命名清單';
-      const targetName = targetList.name || '未命名清單';
-      const mergedCount = response.mergedCount || 0;
-      
-      let successMessage = '';
-      if (mergeDirection === 'merge-to-target') {
-        successMessage = `已將「${sourceName}」合併到「${targetName}」（共 ${mergedCount} 個分頁）`;
-      } else {
-        successMessage = `已將「${targetName}」合併到「${sourceName}」（共 ${mergedCount} 個分頁）`;
-      }
-      
-      statusEl.textContent = successMessage;
-      
-      // 重新渲染所有清單
-      await fetchAllLists(false);
-    } else {
-      throw new Error(response?.message || '合併失敗');
-    }
-  } catch (error) {
-    console.error('合併清單失敗:', error);
-    statusEl.textContent = error instanceof Error ? error.message : '無法合併清單';
-  }
-}
-
-// 顯示重複項目移除確認彈出視窗
-function showDuplicateRemovalModal(duplicateResult, targetListId) {
-  // 如果已經有彈出視窗，先移除
-  const existingModal = document.querySelector('.duplicate-removal-modal');
-  if (existingModal) {
-    existingModal.remove();
-  }
-
-  // 建立遮罩層
-  const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay';
-  
-  // 建立彈出視窗
-  const modal = document.createElement('div');
-  modal.className = 'duplicate-removal-modal';
-  
-  // 標題
-  const title = document.createElement('h3');
-  title.className = 'modal-title';
-  title.textContent = '發現重複項目';
-  modal.appendChild(title);
-  
-  // 統計資訊
-  const stats = document.createElement('div');
-  stats.className = 'modal-stats';
-  stats.textContent = `找到 ${duplicateResult.totalCount} 個重複項目`;
-  modal.appendChild(stats);
-  
-  // 重複項目列表容器
-  const duplicatesList = document.createElement('div');
-  duplicatesList.className = 'duplicates-list';
-  
-  // 顯示每個重複項目
-  duplicateResult.duplicates.forEach((dup, index) => {
-    const item = document.createElement('div');
-    item.className = 'duplicate-item';
-    
-    const tabTitle = document.createElement('div');
-    tabTitle.className = 'duplicate-tab-title';
-    tabTitle.textContent = `${index + 1}. ${dup.tab.title || '未命名分頁'}`;
-    item.appendChild(tabTitle);
-    
-    const tabUrl = document.createElement('div');
-    tabUrl.className = 'duplicate-tab-url';
-    tabUrl.textContent = dup.tab.url;
-    item.appendChild(tabUrl);
-    
-    const otherListsInfo = document.createElement('div');
-    otherListsInfo.className = 'duplicate-other-lists';
-    const listsText = dup.otherLists.map(l => l.listName).join('、');
-    otherListsInfo.textContent = `出現在：${listsText}`;
-    item.appendChild(otherListsInfo);
-    
-    duplicatesList.appendChild(item);
-  });
-  
-  modal.appendChild(duplicatesList);
-  
-  // 操作按鈕容器
-  const actions = document.createElement('div');
-  actions.className = 'modal-actions';
-  
-  const removeFromTargetButton = document.createElement('button');
-  removeFromTargetButton.type = 'button';
-  removeFromTargetButton.className = 'modal-button modal-button-primary';
-  removeFromTargetButton.textContent = '對此清單移除';
-  removeFromTargetButton.addEventListener('click', async () => {
-    await handleRemoveDuplicates(targetListId, 'remove-from-target', duplicateResult.duplicates);
-    closeModal();
-  });
-  
-  const removeFromOthersButton = document.createElement('button');
-  removeFromOthersButton.type = 'button';
-  removeFromOthersButton.className = 'modal-button modal-button-secondary';
-  removeFromOthersButton.textContent = '對其他清單移除';
-  removeFromOthersButton.addEventListener('click', async () => {
-    await handleRemoveDuplicates(targetListId, 'remove-from-others', duplicateResult.duplicates);
-    closeModal();
-  });
-  
-  const cancelButton = document.createElement('button');
-  cancelButton.type = 'button';
-  cancelButton.className = 'modal-button modal-button-cancel';
-  cancelButton.textContent = '取消';
-  cancelButton.addEventListener('click', () => {
-    closeModal();
-  });
-  
-  actions.appendChild(removeFromTargetButton);
-  actions.appendChild(removeFromOthersButton);
-  actions.appendChild(cancelButton);
-  modal.appendChild(actions);
-  
-  // 關閉彈出視窗的函數
-  const closeModal = () => {
-    overlay.remove();
-    modal.remove();
-  };
-  
-  // 點擊遮罩層關閉
-  overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) {
-      closeModal();
-    }
-  });
-  
-  // ESC 鍵關閉
-  const handleEscKey = (e) => {
-    if (e.key === 'Escape') {
-      closeModal();
-      document.removeEventListener('keydown', handleEscKey);
-    }
-  };
-  document.addEventListener('keydown', handleEscKey);
-  
-  // 添加到頁面
-  overlay.appendChild(modal);
-  document.body.appendChild(overlay);
-  
-  // 聚焦到第一個按鈕
-  removeFromTargetButton.focus();
-}
-
-// 處理移除重複項目的邏輯
-async function handleRemoveDuplicates(targetListId, action, duplicates) {
-  if (!duplicates || duplicates.length === 0) {
-    statusEl.textContent = '沒有可移除的項目';
-    return;
-  }
-
-  statusEl.textContent = '處理中...';
-
-  try {
-    const response = await chrome.runtime.sendMessage({
-      type: 'remove-duplicate-tabs',
-      targetListId,
-      action,
-      duplicates
-    });
-
-    if (response?.status === 'ok') {
-      const removedCount = response.removedCount || 0;
-      
-      // 根據操作類型顯示不同的結果訊息
-      let resultMessage = '';
-      if (action === 'remove-from-target') {
-        resultMessage = `已從此清單移除 ${removedCount} 個項目`;
-      } else {
-        resultMessage = `已從其他清單移除 ${removedCount} 個項目`;
-      }
-      
-      statusEl.textContent = resultMessage;
-      
-      // 更新清單資料
-      if (response.lists) {
-        allLists = response.lists;
-        if (response.currentListId !== undefined) {
-          currentListId = response.currentListId;
-        }
-      }
-      
-      // 重新渲染所有清單，但不清除狀態訊息（保留成功訊息）
-      await fetchAllLists(false);
-    } else {
-      throw new Error(response?.message || '移除失敗');
-    }
-  } catch (error) {
-    console.error('移除重複項目失敗:', error);
-    statusEl.textContent = '無法移除重複項目';
-  }
-}
-
 /**
  * 檢查清單是否被分享
  */
@@ -1681,9 +2670,6 @@ function isListShared(listId) {
   return list?.sharedInfo?.randomId ? true : false;
 }
 
-/**
- * 刪除資料庫中的分享清單
- */
 async function deleteSharedListFromDatabase(randomId) {
   try {
     const response = await fetch(`${getShareApiUrl()}/${randomId}`, {
@@ -1706,17 +2692,12 @@ async function deleteSharedListFromDatabase(randomId) {
   }
 }
 
-/**
- * 顯示第二層確認視窗（詢問是否刪除被分享的版本）
- */
 function showDeleteSharedConfirmation(listSection, listId, randomId, onConfirm, onCancel) {
-  // 移除第一層確認視窗
   const firstConfirmation = listSection.querySelector('.delete-confirmation');
   if (firstConfirmation) {
     firstConfirmation.remove();
   }
 
-  // 如果已經有第二層確認視窗，不重複顯示
   if (listSection.querySelector('.delete-shared-confirmation')) return;
 
   const confirmation = document.createElement('div');
@@ -1755,9 +2736,6 @@ function showDeleteSharedConfirmation(listSection, listId, randomId, onConfirm, 
   listSection.appendChild(confirmation);
 }
 
-/**
- * 執行本地清單刪除
- */
 async function deleteLocalList(listId) {
   try {
     const response = await chrome.runtime.sendMessage({ type: 'delete-list', listId });
@@ -1773,35 +2751,25 @@ async function deleteLocalList(listId) {
   }
 }
 
-/**
- * 執行完整的清單刪除流程
- */
 async function executeListDeletion(listId, listSection) {
-  // 檢查清單是否被分享
   if (!isListShared(listId)) {
-    // 沒有分享，直接刪除本地紀錄
     await deleteLocalList(listId);
     return;
   }
 
-  // 有分享，取得 randomId
   const list = allLists.find((l) => l.id === listId);
   const randomId = list?.sharedInfo?.randomId;
 
   if (!randomId) {
-    // 沒有 randomId，直接刪除本地紀錄
     await deleteLocalList(listId);
     return;
   }
 
-  // 如果沒有傳入 listSection，嘗試找到它
   if (!listSection) {
-    // 嘗試通過 list name 找到對應的 listSection
     const listNameEl = Array.from(document.querySelectorAll('.list-name')).find(
       (el) => {
         const section = el.closest('.list-section');
         if (!section) return false;
-        // 檢查這個 section 是否包含刪除按鈕，且按鈕的點擊事件會觸發這個 listId
         const deleteBtn = section.querySelector('.list-delete-button');
         return deleteBtn && section;
       }
@@ -1810,7 +2778,6 @@ async function executeListDeletion(listId, listSection) {
   }
 
   if (!listSection) {
-    // 找不到對應的 listSection，直接執行刪除流程（使用 confirm 作為備選）
     const shouldDeleteShared = confirm(
       '此清單已被分享，是否要刪除被分享的版本？刪除後其他人將無法再存取此分享清單。'
     );
@@ -1822,26 +2789,20 @@ async function executeListDeletion(listId, listSection) {
     return;
   }
 
-  // 顯示第二層確認視窗
   showDeleteSharedConfirmation(
     listSection,
     listId,
     randomId,
-    handleDeleteWithSharedList, // 用戶點擊「是」
-    handleDeleteWithoutSharedList // 用戶點擊「否」
+    handleDeleteWithSharedList,
+    handleDeleteWithoutSharedList
   );
 }
 
-/**
- * 處理刪除分享版本的流程（用戶點擊「是」）
- */
 async function handleDeleteWithSharedList(listId, randomId) {
-  // 先刪除資料庫中的分享清單
   statusEl.textContent = '正在刪除分享清單…';
   const deleteResult = await deleteSharedListFromDatabase(randomId);
 
   if (!deleteResult.success) {
-    // 刪除失敗，詢問用戶是否仍要刪除本地紀錄
     const shouldContinue = confirm(
       `無法刪除分享清單：${deleteResult.error}\n\n是否仍要刪除本地清單？`
     );
@@ -1853,15 +2814,10 @@ async function handleDeleteWithSharedList(listId, randomId) {
     statusEl.textContent = `已刪除分享清單（${deleteResult.deletedCount} 個版本）`;
   }
 
-  // 刪除本地紀錄
   await deleteLocalList(listId);
 }
 
-/**
- * 處理不刪除分享版本的流程（用戶點擊「否」）
- */
 async function handleDeleteWithoutSharedList(listId) {
-  // 只刪除本地紀錄，保留資料庫中的分享清單
   await deleteLocalList(listId);
 }
 
@@ -1897,6 +2853,103 @@ function showDeleteConfirmation(listSection, listId) {
   confirmation.appendChild(prompt);
   confirmation.appendChild(actions);
   listSection.appendChild(confirmation);
+}
+
+function createOpenGroupControl(list, group) {
+  const container = document.createElement('div');
+  container.className = 'open-list-control';
+  let currentMode = 'new';
+
+  const openButton = document.createElement('button');
+  openButton.type = 'button';
+  openButton.className = 'open-list-main';
+
+  const label = document.createElement('span');
+  label.className = 'open-list-main-label';
+  label.textContent = '開啟群組';
+
+  const modeDisplay = document.createElement('span');
+  modeDisplay.className = 'open-list-mode-display';
+
+  const optionsMenu = document.createElement('div');
+  optionsMenu.className = 'open-list-options';
+
+  const options = [
+    { key: 'new', label: '新視窗' },
+    { key: 'current', label: '目前視窗' },
+  ];
+
+  const updateModeLabel = () => {
+    const option = options.find((item) => item.key === currentMode);
+    modeDisplay.textContent = `${option?.label || '新視窗'} ▾`;
+  };
+
+  const setSelectedOption = (mode) => {
+    options.forEach((option) => {
+      const optionButton = optionsMenu.querySelector(`.open-list-option[data-mode="${option.key}"]`);
+      if (optionButton) {
+        optionButton.dataset.active = option.key === mode ? 'true' : 'false';
+      }
+    });
+  };
+
+  const closeOptions = () => {
+    optionsMenu.classList.remove('is-open');
+    activeDropdowns.delete(optionsMenu);
+  };
+
+  const openOptions = () => {
+    closeAllDropdowns();
+    optionsMenu.classList.add('is-open');
+    activeDropdowns.add(optionsMenu);
+  };
+
+  const toggleOptions = () => {
+    if (optionsMenu.classList.contains('is-open')) {
+      closeOptions();
+      return;
+    }
+    openOptions();
+  };
+
+  openButton.addEventListener('click', () => {
+    closeOptions();
+    openGroupByMode(list, group, currentMode);
+  });
+
+  modeDisplay.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleOptions();
+  });
+
+  optionsMenu.addEventListener('click', (event) => {
+    event.stopPropagation();
+  });
+
+  options.forEach((option) => {
+    const optionButton = document.createElement('button');
+    optionButton.type = 'button';
+    optionButton.className = 'open-list-option';
+    optionButton.textContent = option.label;
+    optionButton.dataset.mode = option.key;
+    optionButton.addEventListener('click', (event) => {
+      event.stopPropagation();
+      currentMode = option.key;
+      updateModeLabel();
+      setSelectedOption(option.key);
+      closeOptions();
+    });
+    optionsMenu.appendChild(optionButton);
+  });
+
+  updateModeLabel();
+  setSelectedOption(currentMode);
+
+  openButton.appendChild(label);
+  openButton.appendChild(modeDisplay);
+  container.appendChild(openButton);
+  container.appendChild(optionsMenu);
+  return container;
 }
 
 function createOpenListControl(list) {
@@ -1996,13 +3049,300 @@ function createOpenListControl(list) {
   return container;
 }
 
-async function openListByMode(list, mode) {
-  const urls = list.tabs
-    .filter((tab) => tab.url)
-    .map((tab) => tab.url)
-    .filter(Boolean);
+async function openGroupByMode(list, group, mode) {
+  const allUrls = [];
+  
+  // 只處理這個群組內的分頁
+  if (group.tabs) {
+    group.tabs.forEach((tab) => {
+      if (tab.url) {
+        allUrls.push({ url: tab.url, groupId: group.id, groupName: group.name, groupColor: group.color });
+      }
+    });
+  }
+  
+  if (!allUrls.length) {
+    statusEl.textContent = '群組內沒有有效的分頁';
+    return;
+  }
 
-  if (!urls.length) {
+  try {
+    statusEl.textContent = '正在開啟群組…';
+    if (mode === 'current') {
+      await appendUrlsToCurrentWindowWithGroups(allUrls);
+      statusEl.textContent = '已將群組加入目前視窗';
+    } else {
+      // 參考開啟清單（新視窗）的機制
+      const pageUrl = chrome.runtime.getURL(
+        `page.html?autoOpenGroup=${encodeURIComponent(group.id)}&listId=${encodeURIComponent(list.id)}`
+      );
+      await new Promise((resolve, reject) => {
+        chrome.windows.create(
+          {
+            url: pageUrl,
+            focused: true,
+            type: 'normal',
+          },
+          (win) => {
+            const err = chrome.runtime.lastError;
+            if (err || !win) {
+              reject(err || new Error('無法建立新視窗'));
+              return;
+            }
+            resolve(win);
+          }
+        );
+      });
+      statusEl.textContent = '已在新視窗開啟群組（稍候將自動載入分頁與群組）';
+    }
+  } catch (error) {
+    console.error('開啟群組失敗:', error);
+    statusEl.textContent = '無法開啟群組';
+  }
+}
+
+// 建立「移除重複項目」按鈕
+function createRemoveDuplicatesButton(list, listSection) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'remove-duplicates-button';
+  button.textContent = '移除重複項目';
+  button.title = '檢查並移除與其他清單重複的分頁';
+
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+
+    const result = findDuplicateTabs(list.id);
+    if (result.totalCount === 0) {
+      statusEl.textContent = '沒有重複項目';
+      return;
+    }
+
+    showDuplicateRemovalModal(result, list.id);
+  });
+
+  return button;
+}
+
+// 建立「合併清單」按鈕
+function createMergeListButton(list, listSection) {
+  // 暫存清單不顯示合併按鈕
+  if (isStashList(list)) {
+    return document.createElement('div');
+  }
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'merge-list-button';
+  button.textContent = '合併清單';
+  button.title = '將此清單與其他清單合併';
+
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    showMergeListModal(list.id);
+  });
+
+  return button;
+}
+
+// 顯示合併清單彈出視窗
+function showMergeListModal(sourceListId) {
+  // 如果已經有彈出視窗，先移除
+  const existingModal = document.querySelector('.merge-list-modal');
+  if (existingModal) {
+    existingModal.closest('.modal-overlay')?.remove();
+  }
+
+  // 取得來源清單
+  const sourceList = allLists.find((l) => l.id === sourceListId);
+  if (!sourceList) {
+    statusEl.textContent = '找不到來源清單';
+    return;
+  }
+
+  // 檢查來源清單是否有分頁
+  if (!sourceList.tabs || sourceList.tabs.length === 0) {
+    statusEl.textContent = '來源清單為空，無法合併';
+    return;
+  }
+
+  // 過濾出可合併的清單（排除暫存清單和來源清單本身）
+  const availableLists = allLists.filter((list) => {
+    return !isStashList(list) && list.id !== sourceListId;
+  });
+
+  if (availableLists.length === 0) {
+    statusEl.textContent = '沒有可合併的清單';
+    return;
+  }
+
+  // 建立遮罩層
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+
+  // 建立彈出視窗
+  const modal = document.createElement('div');
+  modal.className = 'merge-list-modal';
+
+  // 標題
+  const title = document.createElement('h3');
+  title.className = 'modal-title';
+  title.textContent = '選擇要合併的清單';
+  modal.appendChild(title);
+
+  // 說明文字
+  const description = document.createElement('div');
+  description.className = 'modal-description';
+  description.textContent = `將「${sourceList.name || '未命名清單'}」與以下清單合併：`;
+  modal.appendChild(description);
+
+  // 清單選項容器
+  const listsContainer = document.createElement('div');
+  listsContainer.className = 'merge-list-options';
+
+  let selectedTargetId = null;
+
+  // 操作按鈕容器（先建立按鈕，以便在事件處理器中引用）
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+
+  const mergeToTargetButton = document.createElement('button');
+  mergeToTargetButton.type = 'button';
+  mergeToTargetButton.className = 'modal-button modal-button-primary';
+  mergeToTargetButton.textContent = '合併過去';
+  mergeToTargetButton.title = '將此清單的分頁合併到選中的清單';
+  mergeToTargetButton.disabled = true;
+  mergeToTargetButton.addEventListener('click', async () => {
+    if (!selectedTargetId) {
+      statusEl.textContent = '請先選擇要合併的清單';
+      return;
+    }
+    closeModal();
+    await handleMergeLists(sourceListId, selectedTargetId, 'merge-to-target');
+  });
+
+  const mergeToSourceButton = document.createElement('button');
+  mergeToSourceButton.type = 'button';
+  mergeToSourceButton.className = 'modal-button modal-button-secondary';
+  mergeToSourceButton.textContent = '合併回來';
+  mergeToSourceButton.title = '將選中清單的分頁合併到此清單';
+  mergeToSourceButton.disabled = true;
+  mergeToSourceButton.addEventListener('click', async () => {
+    if (!selectedTargetId) {
+      statusEl.textContent = '請先選擇要合併的清單';
+      return;
+    }
+    closeModal();
+    await handleMergeLists(sourceListId, selectedTargetId, 'merge-to-source');
+  });
+
+  const cancelButton = document.createElement('button');
+  cancelButton.type = 'button';
+  cancelButton.className = 'modal-button modal-button-cancel';
+  cancelButton.textContent = '取消';
+
+  // 顯示每個可合併的清單
+  availableLists.forEach((list) => {
+    const listItem = document.createElement('div');
+    listItem.className = 'merge-list-item';
+    listItem.dataset.listId = list.id;
+
+    const listName = document.createElement('div');
+    listName.className = 'merge-list-item-name';
+    listName.textContent = list.name || '未命名清單';
+    listItem.appendChild(listName);
+
+    const listInfo = document.createElement('div');
+    listInfo.className = 'merge-list-item-info';
+    const tabCount = (list.tabs || []).length;
+    listInfo.textContent = `${tabCount} 個分頁`;
+    listItem.appendChild(listInfo);
+
+    // 點擊選擇清單
+    listItem.addEventListener('click', () => {
+      // 移除其他項目的選中狀態
+      listsContainer.querySelectorAll('.merge-list-item').forEach((item) => {
+        item.classList.remove('selected');
+      });
+      // 標記當前選中
+      listItem.classList.add('selected');
+      selectedTargetId = list.id;
+
+      // 啟用合併按鈕
+      mergeToTargetButton.disabled = false;
+      mergeToSourceButton.disabled = false;
+    });
+
+    listsContainer.appendChild(listItem);
+  });
+
+  modal.appendChild(listsContainer);
+
+  // 設定取消按鈕的事件處理器
+  cancelButton.addEventListener('click', () => {
+    closeModal();
+  });
+
+  actions.appendChild(mergeToTargetButton);
+  actions.appendChild(mergeToSourceButton);
+  actions.appendChild(cancelButton);
+  modal.appendChild(actions);
+
+  // 關閉彈出視窗的函數
+  const closeModal = () => {
+    overlay.remove();
+    modal.remove();
+    document.removeEventListener('keydown', handleEscKey);
+  };
+
+  // 點擊遮罩層關閉
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) {
+      closeModal();
+    }
+  });
+
+  // ESC 鍵關閉
+  const handleEscKey = (e) => {
+    if (e.key === 'Escape') {
+      closeModal();
+    }
+  };
+  document.addEventListener('keydown', handleEscKey);
+
+  // 添加到頁面
+  overlay.appendChild(modal);
+  document.body.appendChild(overlay);
+}
+
+async function openListByMode(list, mode) {
+  console.log('=== openListByMode called ===');
+  
+  // 使用 buildVisualOrder 來取得正確的視覺順序
+  const visualOrder = buildVisualOrder(list);
+  const allUrls = [];
+  
+  // 按照視覺順序建立 URL 列表
+  visualOrder.forEach((unit) => {
+    if (unit.type === 'tab') {
+      // 未分組的分頁
+      if (unit.data.url) {
+        allUrls.push({ url: unit.data.url, groupId: null, groupName: null, groupColor: null });
+      }
+    } else if (unit.type === 'group') {
+      // 群組中的分頁
+      const group = unit.data;
+      if (group.tabs) {
+        group.tabs.forEach((tab) => {
+          if (tab.url) {
+            allUrls.push({ url: tab.url, groupId: group.id, groupName: group.name, groupColor: group.color });
+          }
+        });
+      }
+    }
+  });
+  
+  if (!allUrls.length) {
     statusEl.textContent = '清單內沒有有效的分頁';
     return;
   }
@@ -2010,11 +3350,30 @@ async function openListByMode(list, mode) {
   try {
     statusEl.textContent = '正在開啟清單…';
     if (mode === 'current') {
-      await appendUrlsToCurrentWindow(urls);
+      await appendUrlsToCurrentWindowWithGroups(allUrls);
       statusEl.textContent = '已將清單加入目前視窗';
     } else {
-      await openUrlsInNewWindow(urls);
-      statusEl.textContent = '已在新視窗開啟清單';
+      const pageUrl = chrome.runtime.getURL(
+        `page.html?autoOpenList=${encodeURIComponent(list.id)}`
+      );
+      await new Promise((resolve, reject) => {
+        chrome.windows.create(
+          {
+            url: pageUrl,
+            focused: true,
+            type: 'normal',
+          },
+          (win) => {
+            const err = chrome.runtime.lastError;
+            if (err || !win) {
+              reject(err || new Error('無法建立新視窗'));
+              return;
+            }
+            resolve(win);
+          }
+        );
+      });
+      statusEl.textContent = '已在新視窗開啟清單（稍候將自動載入分頁與群組）';
     }
   } catch (error) {
     console.error('開啟清單失敗:', error);
@@ -2033,6 +3392,237 @@ function openUrlsInNewWindow(urls) {
       resolve(win);
     });
   });
+}
+
+async function openUrlsInNewWindowWithGroups(urlsWithGroups) {
+  const currentWindow = await new Promise((resolve) => {
+    chrome.windows.getCurrent({ populate: false }, resolve);
+  });
+  const currentWindowId = currentWindow?.id;
+  
+  const urlList = urlsWithGroups.map((item) => item.url);
+  const firstUrl = urlList[0];
+  const restUrls = urlList.slice(1);
+  
+  const win = await new Promise((resolve, reject) => {
+    chrome.windows.create({ 
+      url: firstUrl,
+      focused: true,
+      type: 'normal'
+    }, (w) => {
+      const err = chrome.runtime.lastError;
+      if (err) {
+        reject(err);
+        return;
+      }
+      resolve(w);
+    });
+  });
+
+  const createdTabsWithInfo = [];
+  
+  const firstTab = await new Promise((resolve) => {
+    chrome.tabs.query({ windowId: win.id, active: true }, (tabs) => {
+      resolve(tabs[0]);
+    });
+  });
+  if (firstTab) {
+    createdTabsWithInfo.push({
+      tab: firstTab,
+      originalUrl: firstUrl,
+      groupId: urlsWithGroups[0]?.groupId || null,
+      groupName: urlsWithGroups[0]?.groupName || null,
+      groupColor: urlsWithGroups[0]?.groupColor || null
+    });
+  }
+  
+  for (let i = 0; i < restUrls.length; i++) {
+    const url = restUrls[i];
+    const urlInfo = urlsWithGroups[i + 1]; 
+    
+    const tab = await new Promise((resolve, reject) => {
+      chrome.tabs.create({ 
+        windowId: win.id, 
+        url: url, 
+        active: false 
+      }, (t) => {
+        const err = chrome.runtime.lastError;
+        if (err) {
+          reject(err);
+          return;
+        }
+        resolve(t);
+      });
+    });
+    
+    if (tab.windowId !== win.id) {
+      await new Promise((resolve) => {
+        chrome.tabs.move(tab.id, { windowId: win.id, index: -1 }, resolve);
+      });
+      const updatedTab = await new Promise((resolve) => {
+        chrome.tabs.get(tab.id, resolve);
+      });
+      createdTabsWithInfo.push({
+        tab: updatedTab || tab,
+        originalUrl: url,
+        groupId: urlInfo?.groupId || null,
+        groupName: urlInfo?.groupName || null,
+        groupColor: urlInfo?.groupColor || null
+      });
+    } else {
+      createdTabsWithInfo.push({
+        tab: tab,
+        originalUrl: url,
+        groupId: urlInfo?.groupId || null,
+        groupName: urlInfo?.groupName || null,
+        groupColor: urlInfo?.groupColor || null
+      });
+    }
+    
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  
+  const allTabs = await new Promise((resolve) => {
+    chrome.tabs.query({}, resolve);
+  });
+  
+  const createdTabIds = new Set(createdTabsWithInfo.map(item => item.tab.id));
+  const tabsInCurrentWindow = allTabs.filter(t => 
+    t.windowId === currentWindowId && 
+    createdTabIds.has(t.id)
+  );
+  
+  for (const tab of tabsInCurrentWindow) {
+    await new Promise((resolve) => {
+      chrome.tabs.move(tab.id, { windowId: win.id, index: -1 }, resolve);
+    });
+  }
+  
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  
+  const groupMap = new Map();
+  
+  for (const item of createdTabsWithInfo) {
+    const currentTab = await new Promise((resolve) => {
+      chrome.tabs.get(item.tab.id, resolve);
+    });
+    
+    if (!currentTab || currentTab.windowId !== win.id) {
+      continue;
+    }
+    
+    if (item.groupId) {
+      if (!groupMap.has(item.groupId)) {
+        groupMap.set(item.groupId, {
+          name: item.groupName,
+          color: item.groupColor,
+          tabIds: []
+        });
+      }
+      groupMap.get(item.groupId).tabIds.push(currentTab.id);
+    }
+  }
+  
+  const allTabsInNewWindow = await new Promise((resolve) => {
+    chrome.tabs.query({ windowId: win.id }, resolve);
+  });
+  
+  if (allTabsInNewWindow.length === 0) return;
+  
+  await new Promise((resolve) => {
+    chrome.tabs.update(allTabsInNewWindow[0].id, { active: true }, resolve);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  
+  await new Promise((resolve) => {
+    chrome.windows.update(win.id, { focused: true }, resolve);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  
+  const groupIdToChromeGroupId = new Map();
+  
+  for (const [groupId, groupInfo] of groupMap) {
+    if (groupInfo.tabIds.length === 0) continue;
+    
+    try {
+      const tabDetails = await Promise.all(
+        groupInfo.tabIds.map(id => 
+          new Promise((resolve) => chrome.tabs.get(id, resolve))
+        )
+      );
+      
+      const allInNewWindow = tabDetails.every(t => t && t.windowId === win.id);
+      if (!allInNewWindow) {
+        for (const tab of tabDetails) {
+          if (tab.windowId !== win.id) {
+            await new Promise((resolve) => {
+              chrome.tabs.move(tab.id, { windowId: win.id, index: -1 }, resolve);
+            });
+          }
+        }
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
+      
+      const tabIdsToGroup = tabDetails.map(t => t.id);
+      
+      const chromeGroupId = await new Promise((resolve, reject) => {
+        chrome.tabs.group({ tabIds: tabIdsToGroup }, (id) => {
+          const err = chrome.runtime.lastError;
+          if (err) {
+            reject(err);
+            return;
+          }
+          resolve(id);
+        });
+      });
+      
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      
+      groupIdToChromeGroupId.set(groupId, {
+        chromeGroupId,
+        tabIds: tabIdsToGroup,
+        name: groupInfo.name,
+        color: groupInfo.color
+      });
+      
+      await new Promise((resolve) => {
+        chrome.tabGroups.update(chromeGroupId, {
+          title: groupInfo.name,
+          color: groupInfo.color
+        }, resolve);
+      });
+      
+    } catch (error) {
+      console.error(`Failed to create group ${groupId}:`, error);
+    }
+  }
+  
+  for (const [groupId, groupInfo] of groupIdToChromeGroupId) {
+    try {
+      const currentTabs = await Promise.all(
+        groupInfo.tabIds.map(id => 
+          new Promise((resolve) => chrome.tabs.get(id, resolve))
+        )
+      );
+      
+      const allInNewWindow = currentTabs.every(t => t && t.windowId === win.id);
+      if (allInNewWindow) continue;
+      
+      const movePromises = currentTabs.map(tab => 
+        new Promise((resolve) => {
+          chrome.tabs.move(tab.id, { windowId: win.id, index: -1 }, resolve);
+        })
+      );
+      
+      await Promise.all(movePromises);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      
+    } catch (error) {
+      console.error(`Failed to move group ${groupId}:`, error);
+    }
+  }
 }
 
 function appendUrlsToCurrentWindow(urls) {
@@ -2066,131 +3656,85 @@ function appendUrlsToCurrentWindow(urls) {
   });
 }
 
-function statusElFor(listId) {
-  return listEl.querySelector(`.share-status[data-list-id="${listId}"]`);
-}
-
-function setShareStatusEl(resultEl, message, isError = false) {
-  if (!resultEl) return;
-  resultEl.innerHTML = '';
-  resultEl.textContent = message;
-  resultEl.style.color = isError ? '#dc2626' : '#0f172a';
-  const existingBtn = resultEl.querySelector('button');
-  if (!isError && existingBtn) {
-    existingBtn.remove();
-  }
-}
-
-async function publishListFor(listId, publishOptions, resultEl, button) {
-  if (sharePendingMap.get(listId)) return;
-  const list = allLists.find((l) => l.id === listId);
-  if (!list) {
-    setShareStatusEl(resultEl, '找不到該清單', true);
-    return;
-  }
-
-  const websiteList = list.tabs
-    .filter((tab) => tab.url)
-    .map((tab) => ({
-      title: tab.title || '未命名分頁',
-      url: tab.url,
-      note: tab.note || '', // 包含備註
-    }));
-
-  if (!websiteList.length) {
-    setShareStatusEl(resultEl, '清單內沒有有效的分頁', true);
-    return;
-  }
-
-  sharePendingMap.set(listId, true);
-  if (button) button.disabled = true;
-  setShareStatusEl(resultEl, '發布中…');
-
-  try {
-    const payload = {
-      websiteList,
-      name: list.name || '分享清單',
-      ...(publishOptions?.customId ? { customId: publishOptions.customId } : {}),
-    };
-
-    if (publishOptions?.expireDuration) {
-      payload.expireDuration = publishOptions.expireDuration;
-    } else if (typeof publishOptions?.expireDays === 'number') {
-      payload.expireDays = publishOptions.expireDays;
-    } else {
-      payload.expireDays = 7;
-    }
-
-    const response = await fetch(getShareApiUrl(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    const responseText = await response.text();
-    let result;
-    if (response.headers.get('content-type')?.includes('application/json')) {
-      result = JSON.parse(responseText);
-    }
-
-    if (!response.ok) {
-      const message = result?.error || responseText || '分享失敗';
-      throw new Error(message);
-    }
-
-    if (!result?.success) {
-      throw new Error(result?.error || '分享失敗');
-    }
-
-    const shareUrl = result.data?.url;
-    if (!shareUrl) {
-      throw new Error('未取得分享網址');
-    }
-
-    const shareData = {
-      randomId: result.data.randomId,
-      customId: result.data.customId || '',
-      shareUrl,
-      publishedAt: Date.now(),
-      expireTime: result.data.expireTime ? new Date(result.data.expireTime).getTime() : null,
-    };
-
-    list.sharedInfo = shareData;
-    const listIndex = allLists.findIndex((l) => l.id === listId);
-    if (listIndex !== -1) {
-      allLists[listIndex] = { ...list };
-    }
-
-    chrome.runtime.sendMessage(
-      {
-        type: 'mark-shared-info',
-        listId,
-        sharedInfo: shareData,
-      },
-      (response) => {
-        if (chrome.runtime.lastError) {
-          console.error('Failed to persist shared info:', chrome.runtime.lastError);
-        } else if (response?.status !== 'ok') {
-          console.error('Failed to persist shared info:', response?.message);
-        }
+async function appendUrlsToCurrentWindowWithGroups(urlsWithGroups) {
+  return new Promise((resolve, reject) => {
+    chrome.windows.getCurrent({ populate: false }, async (win) => {
+      const err = chrome.runtime.lastError;
+      if (err) {
+        reject(err);
+        return;
       }
-    );
+      try {
+        const createdTabs = [];
+        for (const item of urlsWithGroups) {
+          const tab = await new Promise((tabResolve, tabReject) => {
+            chrome.tabs.create({ windowId: win.id, url: item.url, active: false }, (t) => {
+              const tabErr = chrome.runtime.lastError;
+              if (tabErr) {
+                tabReject(tabErr);
+                return;
+              }
+              tabResolve(t);
+            });
+          });
+          createdTabs.push({
+            tab,
+            groupId: item.groupId,
+            groupName: item.groupName,
+            groupColor: item.groupColor,
+          });
+        }
 
-    renderShareInfo(resultEl, shareData);
-    if (button) {
-      button.textContent = '重新發布';
-    }
+        await new Promise((r) => setTimeout(r, 500));
 
-    // Refresh UI so the share block switches to the "已發布" layout immediately
-    await fetchAllLists();
-  } catch (error) {
-    const message = error instanceof Error ? error.message : '分享失敗';
-    setShareStatusEl(resultEl, message, true);
-  } finally {
-    sharePendingMap.delete(listId);
-    if (button) button.disabled = false;
-  }
+        const groupMap = new Map();
+        createdTabs.forEach((item) => {
+          if (item.groupId) {
+            if (!groupMap.has(item.groupId)) {
+              groupMap.set(item.groupId, {
+                name: item.groupName,
+                color: item.groupColor,
+                tabIds: []
+              });
+            }
+            groupMap.get(item.groupId).tabIds.push(item.tab.id);
+          }
+        });
+
+        for (const [groupId, groupInfo] of groupMap) {
+          if (groupInfo.tabIds.length > 0) {
+            try {
+              const chromeGroupId = await new Promise((groupResolve, groupReject) => {
+                chrome.tabs.group({ tabIds: groupInfo.tabIds }, (id) => {
+                  const err = chrome.runtime.lastError;
+                  if (err) {
+                    groupReject(err);
+                    return;
+                  }
+                  groupResolve(id);
+                });
+              });
+
+              await new Promise((updateResolve) => {
+                chrome.tabGroups.update(chromeGroupId, {
+                  title: groupInfo.name,
+                  color: groupInfo.color
+                }, updateResolve);
+              });
+            } catch (error) {
+              console.error('建立群組失敗:', error);
+            }
+          }
+        }
+
+        resolve();
+      } catch (tabError) {
+        reject(tabError);
+      }
+    });
+  });
 }
+
 function renderAllLists() {
   listEl.innerHTML = '';
   
@@ -2244,12 +3788,12 @@ function renderAllLists() {
     const addEntryWrapper = createAddEntryButton(listSection, list);
     listSection.appendChild(addEntryWrapper);
 
-    const tabsContainer = renderTabsForList(list, isCurrentList);
+    const groupsContainer = renderGroupsForList(list, isCurrentList);
     const isCollapsed = collapsedLists.has(list.id);
     if (isCollapsed) {
-      tabsContainer.style.display = 'none';
+      groupsContainer.style.display = 'none';
     }
-    listSection.appendChild(tabsContainer);
+    listSection.appendChild(groupsContainer);
     
     listSection.appendChild(createShareControls(list));
     
@@ -2280,6 +3824,24 @@ function createAddEntryButton(listSection, list) {
   });
 
   wrapper.appendChild(button);
+
+  // 添加「新增群組」按鈕
+  if (isPageView) {
+    const addGroupButton = document.createElement('button');
+    addGroupButton.type = 'button';
+    addGroupButton.className = 'add-entry-button';
+    addGroupButton.textContent = '+ 新增群組';
+    addGroupButton.addEventListener('click', async () => {
+      try {
+        await createNewGroup(list.id);
+      } catch (error) {
+        console.error('新增群組失敗:', error);
+        statusEl.textContent = '無法新增群組';
+      }
+    });
+    wrapper.appendChild(addGroupButton);
+  }
+
   return wrapper;
 }
 
@@ -2480,9 +4042,9 @@ function showAddEntryForm(listSection, list) {
   form.appendChild(bookmarkSelectorContainer);
   form.appendChild(actions);
 
-  const tabsContainer = listSection.querySelector('.tabs-container');
-  if (tabsContainer) {
-    listSection.insertBefore(form, tabsContainer);
+  const groupsContainer = listSection.querySelector('.groups-container');
+  if (groupsContainer) {
+    listSection.insertBefore(form, groupsContainer);
   } else {
     listSection.appendChild(form);
   }
@@ -2501,11 +4063,12 @@ function showAddEntryForm(listSection, list) {
   };
 }
 
-async function addListEntry(listId, tab) {
+async function addListEntry(listId, tab, groupId = null) {
   const response = await chrome.runtime.sendMessage({
     type: 'add-tab-entry',
     listId,
     tab,
+    groupId,
   });
   if (response?.status === 'ok') {
     statusEl.textContent = '已新增分頁';
@@ -2708,6 +4271,27 @@ function updateSelectedBookmarks(container, checkbox, isChecked) {
   }
 }
 
+async function createNewGroup(listId) {
+  // Chrome 群組顏色列表
+  const colors = ['grey', 'blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange'];
+  // 隨機選擇一個顏色
+  const randomColor = colors[Math.floor(Math.random() * colors.length)];
+
+  const response = await chrome.runtime.sendMessage({
+    type: 'create-group',
+    listId,
+    name: '未命名',
+    color: randomColor,
+  });
+
+  if (response?.status === 'ok') {
+    statusEl.textContent = '已新增群組';
+    await fetchAllLists();
+  } else {
+    throw new Error(response?.message || '新增群組失敗');
+  }
+}
+
 async function createNewList() {
   captureButton.disabled = true;
   statusEl.textContent = '建立中…';
@@ -2743,6 +4327,57 @@ async function fetchAllLists(clearStatus = false) {
       if (clearStatus && allLists.length > 0) {
         statusEl.textContent = '';
       }
+
+      if (isPageView && autoOpenListId && !autoOpenHandled) {
+        const targetList = allLists.find((l) => l.id === autoOpenListId);
+        if (targetList) {
+          autoOpenHandled = true;
+          setTimeout(async () => {
+            try {
+              await openListByMode(targetList, 'current');
+              chrome.tabs.getCurrent((tab) => {
+                const err = chrome.runtime.lastError;
+                if (err || !tab || typeof tab.id !== 'number') {
+                  if (err) {
+                    console.warn('取得目前分頁失敗，無法自動關閉 page.html:', err);
+                  }
+                  return;
+                }
+                chrome.tabs.remove(tab.id);
+              });
+            } catch (e) {
+              console.error('自動在新視窗開啟清單失敗:', e);
+            }
+          }, 100);
+        }
+      }
+
+      if (isPageView && autoOpenGroupId && autoOpenGroupListId && !autoOpenGroupHandled) {
+        const targetList = allLists.find((l) => l.id === autoOpenGroupListId);
+        if (targetList) {
+          const targetGroup = targetList.groups?.find((g) => g.id === autoOpenGroupId);
+          if (targetGroup) {
+            autoOpenGroupHandled = true;
+            setTimeout(async () => {
+              try {
+                await openGroupByMode(targetList, targetGroup, 'current');
+                chrome.tabs.getCurrent((tab) => {
+                  const err = chrome.runtime.lastError;
+                  if (err || !tab || typeof tab.id !== 'number') {
+                    if (err) {
+                      console.warn('取得目前分頁失敗，無法自動關閉 page.html:', err);
+                    }
+                    return;
+                  }
+                  chrome.tabs.remove(tab.id);
+                });
+              } catch (e) {
+                console.error('自動在新視窗開啟群組失敗:', e);
+              }
+            }, 100);
+          }
+        }
+      }
     }
   } catch (error) {
     console.error(error);
@@ -2750,6 +4385,27 @@ async function fetchAllLists(clearStatus = false) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  if (isPageView) {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const listId = params.get('autoOpenList');
+      if (listId) {
+        autoOpenListId = listId;
+        autoOpenHandled = false;
+      }
+      
+      const groupId = params.get('autoOpenGroup');
+      const listIdForGroup = params.get('listId');
+      if (groupId && listIdForGroup) {
+        autoOpenGroupId = groupId;
+        autoOpenGroupListId = listIdForGroup;
+        autoOpenGroupHandled = false;
+      }
+    } catch (e) {
+      console.warn('解析 URL 參數失敗:', e);
+    }
+  }
+
   setupCaptureModeControls();
   fetchAllLists(true); // 初始化時清除狀態訊息
 });
