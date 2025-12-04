@@ -53,10 +53,6 @@ const TabGroupSchema = new Schema<TabGroup>({
     type: String,
     required: [true, '群組顏色為必填'],
     trim: true,
-    enum: {
-      values: ['grey', 'blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan'],
-      message: '群組顏色必須是有效的 Chrome 顏色',
-    },
     default: 'grey',
   },
   tabs: {
