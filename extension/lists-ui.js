@@ -691,17 +691,60 @@ async function handleTabDrop(event, listId, targetGroupId, targetTabUrl) {
   const draggedTabUrl = dragState.tabUrl;
   const sourceGroupId = dragState.groupId;
 
-  // Case A: 拖曳到「未分組分頁」(第一層)
+  // 1. 檢查 No-Op (原地不動)
+  let isNoOp = false;
+  if (sourceGroupId === targetGroupId) {
+    if (sourceGroupId === null) {
+      const visualOrder = buildVisualOrder(list);
+      const sIdx = visualOrder.findIndex(u => u.type === 'tab' && u.data.url === draggedTabUrl);
+      const tIdx = visualOrder.findIndex(u => u.type === 'tab' && u.data.url === targetTabUrl);
+      if (sIdx !== -1 && tIdx !== -1 && sIdx === tIdx) isNoOp = true;
+    } else {
+      const group = list.groups.find(g => g.id === sourceGroupId);
+      if (group) {
+        const sIdx = group.tabs.findIndex(t => t.url === draggedTabUrl);
+        const tIdx = group.tabs.findIndex(t => t.url === targetTabUrl);
+        if (sIdx !== -1 && tIdx !== -1 && sIdx === tIdx) isNoOp = true;
+      }
+    }
+  }
+
+  if (isNoOp) {
+    clearDragVisuals();
+    return;
+  }
+
+  // 2. [修改重點] 找出「目標分頁」的釘選狀態
+  // 我們不再無腦取消釘選，而是讓拖曳的分頁「繼承」目標分頁的狀態
+  let shouldBePinned = false;
+
+  // 尋找目標分頁物件
+  if (targetGroupId === null) {
+    const tTab = list.ungroupedTabs.find(t => t.url === targetTabUrl);
+    if (tTab) shouldBePinned = tTab.pinned;
+  } else {
+    const tGroup = list.groups.find(g => g.id === targetGroupId);
+    const tTab = tGroup?.tabs.find(t => t.url === targetTabUrl);
+    if (tTab) shouldBePinned = tTab.pinned;
+  }
+
+  // 3. 更新「來源分頁」的釘選狀態
+  if (sourceGroupId === null) {
+    const t = list.ungroupedTabs.find(tab => tab.url === draggedTabUrl);
+    if (t) t.pinned = shouldBePinned; // 繼承狀態
+  } else {
+    const g = list.groups.find(group => group.id === sourceGroupId);
+    const t = g?.tabs.find(tab => tab.url === draggedTabUrl);
+    if (t) t.pinned = shouldBePinned; // 繼承狀態
+  }
+
+  // 4. 執行移動邏輯 (保持不變)
+  // Case A: 拖曳到「未分組分頁」
   if (targetGroupId === null) {
     const visualOrder = buildVisualOrder(list);
     let targetVisualIndex = visualOrder.findIndex(u => u.type === 'tab' && u.data.url === targetTabUrl);
     
     if (targetVisualIndex === -1) { clearDragVisuals(); return; }
-
-    const sourceVisualIdx = visualOrder.findIndex(u => u.type === 'tab' && u.data.url === draggedTabUrl);
-    if (sourceVisualIdx !== -1 && sourceVisualIdx < targetVisualIndex) {
-      targetVisualIndex -= 1;
-    }
 
     clearDragVisuals();
 
@@ -715,7 +758,7 @@ async function handleTabDrop(event, listId, targetGroupId, targetTabUrl) {
     return;
   }
 
-  // Case B: 拖曳到「群組內」(第二層)
+  // Case B: 拖曳到「群組內」
   let sourceTab = null;
   
   if (sourceGroupId === null) {
@@ -739,6 +782,9 @@ async function handleTabDrop(event, listId, targetGroupId, targetTabUrl) {
   }
 
   if (!sourceTab) { clearDragVisuals(); return; }
+
+  // 再次確保狀態 (雖然前面已經設過 reference，但因為 splice 出來可能有 copy 行為，保險起見)
+  sourceTab.pinned = shouldBePinned;
 
   const targetGroup = list.groups.find(g => g.id === targetGroupId);
   if (targetGroup) {
@@ -772,7 +818,6 @@ async function handleGroupDrop(event, listId, targetGroupId) {
   const list = allLists.find(l => l.id === listId);
   if (!list) return;
 
-  // 1. 先提取資料 (Fix for null bug)
   const draggedGroupId = dragState.groupId;
 
   const visualOrder = buildVisualOrder(list);
@@ -780,14 +825,11 @@ async function handleGroupDrop(event, listId, targetGroupId) {
   
   if (targetVisualIndex === -1) { clearDragVisuals(); return; }
 
-  const sourceVisualIndex = visualOrder.findIndex(u => u.type === 'group' && u.data.id === draggedGroupId);
-  if (sourceVisualIndex !== -1 && sourceVisualIndex < targetVisualIndex) {
-    targetVisualIndex -= 1;
-  }
+  // [已修正] 這裡移除了原本的 "if (source < target) target -= 1" 邏輯
+  // 這解決了將群組 A 拖曳到群組 B 時無法交換的問題
 
   clearDragVisuals();
 
-  // 2. 傳入提取的 ID
   await reorderUnitByVisualIndex(
     listId,
     draggedGroupId,
@@ -1210,28 +1252,56 @@ async function updateGroupColor(listId, groupId, color) {
 
 /**
  * 處理「未分組頁面」的釘選/取消釘選
- * 邏輯：將頁面狀態更新後，重新排序陣列：[...已釘選, ...未釘選]
+ * [修正後邏輯]：透過操作 Visual Order 來移動分頁，並透過 syncState 自動修正群組位置
  */
 async function togglePinForUngroupedTab(listId, tabUrl, shouldPin) {
   const list = allLists.find((l) => l.id === listId);
   if (!list) throw new Error('找不到清單');
 
-  // 1. 找出並更新目標分頁狀態
-  const tabIndex = list.ungroupedTabs.findIndex((t) => t.url === tabUrl);
-  if (tabIndex === -1) throw new Error('找不到分頁');
-  
-  list.ungroupedTabs[tabIndex].pinned = shouldPin;
+  // 1. 先在資料層面更新釘選狀態 (這樣 buildVisualOrder 渲染時樣式才對，但順序還沒變)
+  const targetTab = list.ungroupedTabs.find((t) => t.url === tabUrl);
+  if (!targetTab) throw new Error('找不到分頁');
+  targetTab.pinned = shouldPin;
 
-  // 2. 重新排序：已釘選的在最前，未釘選的在後，並保持相對順序
-  // 這完美符合你的需求：
-  // - 新釘選的會排在「原本已釘選」的後面 (因為它原本就在陣列較後方)
-  // - 取消釘選的會排在「所有已釘選」的後面 (成為未釘選的第一個)
-  const pinned = list.ungroupedTabs.filter(t => t.pinned);
-  const unpinned = list.ungroupedTabs.filter(t => !t.pinned);
-  
-  list.ungroupedTabs = [...pinned, ...unpinned];
+  // 2. 建立目前的視覺快照
+  let visualOrder = buildVisualOrder(list);
 
-  // 3. 儲存
+  // 3. 在視覺陣列中找出該分頁並移除
+  const visualIdx = visualOrder.findIndex(u => u.type === 'tab' && u.data.url === tabUrl);
+  let targetUnit = null;
+  if (visualIdx !== -1) {
+    // 移除它
+    [targetUnit] = visualOrder.splice(visualIdx, 1);
+  }
+
+  if (targetUnit) {
+    if (shouldPin) {
+      // [釘選]：將分頁移動到視覺順序的最開頭
+      // 你也可以選擇遍歷找到最後一個 pinned tab 之後插入，但通常 "飛到最上面" (index 0) 最直覺
+      visualOrder.unshift(targetUnit);
+    } else {
+      // [取消釘選]：將分頁移動到「所有已釘選分頁」的後面
+      // 我們尋找第一個「未釘選」的 tab 位置，插在那裡
+      let insertIndex = 0;
+      while (insertIndex < visualOrder.length) {
+        const u = visualOrder[insertIndex];
+        // 如果是釘選的分頁，我們就往後找
+        if (u.type === 'tab' && u.data.pinned) {
+          insertIndex++;
+        } else {
+          // 遇到第一個沒釘選的 tab 或是 group，就停在這裡插入
+          break;
+        }
+      }
+      visualOrder.splice(insertIndex, 0, targetUnit);
+    }
+  }
+
+  // 4. [關鍵修復]：利用 syncStateFromVisualOrder 寫回資料
+  // 這會自動根據新的視覺順序，重新計算群組的 _insertAfterUngroupedIndex
+  syncStateFromVisualOrder(list, visualOrder);
+
+  // 5. 儲存
   await persistGroupsOrder(listId, list.groups || [], list.ungroupedTabs);
   await fetchAllLists();
 }
@@ -4583,7 +4653,8 @@ function createBookmarkNode(node, container) {
     }
 
     let isExpanded = false;
-    toggleButton.addEventListener('click', () => {
+    // 將點擊事件綁定到整個 folderHeader，讓點擊按鈕任何地方都能觸發
+    folderHeader.addEventListener('click', () => {
       isExpanded = !isExpanded;
       toggleButton.textContent = isExpanded ? '▼' : '▶';
       folderContent.style.display = isExpanded ? 'block' : 'none';
