@@ -5,6 +5,16 @@ export interface WebsiteItem {
   note?: string; // 備註（可選）
 }
 
+// 群組類型
+export interface TabGroup {
+  id: string; // 群組 ID
+  name: string; // 群組名稱
+  color: string; // 群組顏色（Chrome 顏色，如 'grey', 'blue', 'red' 等）
+  tabs: WebsiteItem[]; // 群組內的分頁
+  pinned?: boolean; // 群組是否釘選
+  _insertAfterUngroupedIndex?: number; // 群組在視覺順序中的位置（可選）
+}
+
 // 分享清單類型
 export interface SharedList {
   _id?: string;
@@ -13,14 +23,27 @@ export interface SharedList {
   url: string;
   name: string;
   expireTime: Date;
-  websiteList: WebsiteItem[];
+  
+  // 新結構（優先使用）
+  groups?: TabGroup[]; // 群組陣列
+  ungroupedTabs?: WebsiteItem[]; // 未分組的分頁
+  
+  // 舊結構（向後相容）
+  websiteList?: WebsiteItem[]; // 扁平化的分頁列表（保留用於遷移）
+  
   createdAt?: Date;
   updatedAt?: Date;
 }
 
 // API 請求/回應類型
 export interface CreateListRequest {
-  websiteList: WebsiteItem[];
+  // 新結構（優先使用）
+  groups?: TabGroup[]; // 群組陣列
+  ungroupedTabs?: WebsiteItem[]; // 未分組的分頁
+  
+  // 舊結構（向後相容）
+  websiteList?: WebsiteItem[]; // 扁平化的分頁列表
+  
   name?: string;
   customId?: string;
   expireDays?: number; // 預設 7 天（向後兼容）
@@ -51,7 +74,13 @@ export interface UpdateCustomIdRequest {
 }
 
 export interface UpdateListRequest {
-  websiteList: WebsiteItem[];
+  // 新結構（優先使用）
+  groups?: TabGroup[]; // 群組陣列
+  ungroupedTabs?: WebsiteItem[]; // 未分組的分頁
+  
+  // 舊結構（向後相容）
+  websiteList?: WebsiteItem[]; // 扁平化的分頁列表
+  
   name?: string;
 }
 

@@ -57,20 +57,36 @@ export async function GET(
       );
     }
 
+    // 準備回傳資料（優先使用新結構）
+    const responseData: any = {
+      _id: list._id.toString(),
+      randomId: list.randomId,
+      customId: list.customId,
+      url: list.url,
+      name: list.name,
+      expireTime: list.expireTime,
+      createdAt: list.createdAt,
+      updatedAt: list.updatedAt,
+    };
+
+    // 優先回傳新結構
+    if ((list.groups && Array.isArray(list.groups) && list.groups.length > 0) ||
+        (list.ungroupedTabs && Array.isArray(list.ungroupedTabs) && list.ungroupedTabs.length > 0)) {
+      responseData.groups = list.groups || [];
+      responseData.ungroupedTabs = list.ungroupedTabs || [];
+      // 如果也有舊結構，也一併回傳（向後相容）
+      if (list.websiteList && Array.isArray(list.websiteList) && list.websiteList.length > 0) {
+        responseData.websiteList = list.websiteList;
+      }
+    } else if (list.websiteList && Array.isArray(list.websiteList) && list.websiteList.length > 0) {
+      // 只有舊結構，回傳舊結構
+      responseData.websiteList = list.websiteList;
+    }
+
     // 回傳清單資料
     return NextResponse.json({
       success: true,
-      data: {
-        _id: list._id.toString(),
-        randomId: list.randomId,
-        customId: list.customId,
-        url: list.url,
-        name: list.name,
-        expireTime: list.expireTime,
-        websiteList: list.websiteList,
-        createdAt: list.createdAt,
-        updatedAt: list.updatedAt,
-      },
+      data: responseData,
     } as GetListResponse);
   } catch (error: any) {
     console.error('取得清單錯誤:', error);

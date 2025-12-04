@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { SharedList } from '@/types';
+import { SharedList, TabGroup, WebsiteItem } from '@/types';
 import styles from './page.module.css';
 
 export default function ListViewPage() {
@@ -195,12 +195,126 @@ export default function ListViewPage() {
     return () => clearInterval(checkInterval);
   }, [randomId, loading, isDeleted, checkListStatus]);
 
+  // 從清單中提取所有 URL（支援新舊結構）
+  const getAllUrls = useCallback((list: SharedList): string[] => {
+    const urls: string[] = [];
+    
+    // 優先使用新結構
+    if (list.groups && Array.isArray(list.groups)) {
+      list.groups.forEach((group) => {
+        if (group.tabs && Array.isArray(group.tabs)) {
+          group.tabs.forEach((tab) => {
+            if (tab.url && tab.url.trim()) {
+              urls.push(tab.url);
+            }
+          });
+        }
+      });
+    }
+    
+    if (list.ungroupedTabs && Array.isArray(list.ungroupedTabs)) {
+      list.ungroupedTabs.forEach((tab) => {
+        if (tab.url && tab.url.trim()) {
+          urls.push(tab.url);
+        }
+      });
+    }
+    
+    // 向後相容：如果沒有新結構，使用舊結構
+    if (urls.length === 0 && list.websiteList && Array.isArray(list.websiteList)) {
+      list.websiteList.forEach((item) => {
+        if (item.url && item.url.trim()) {
+          urls.push(item.url);
+        }
+      });
+    }
+    
+    return urls;
+  }, []);
+
+  // 計算總分頁數（支援新舊結構）
+  const getTotalTabCount = useCallback((list: SharedList): number => {
+    // 優先使用新結構
+    if ((list.groups && Array.isArray(list.groups)) || 
+        (list.ungroupedTabs && Array.isArray(list.ungroupedTabs))) {
+      let count = 0;
+      if (list.ungroupedTabs) {
+        count += list.ungroupedTabs.length;
+      }
+      if (list.groups) {
+        list.groups.forEach((group) => {
+          if (group.tabs && Array.isArray(group.tabs)) {
+            count += group.tabs.length;
+          }
+        });
+      }
+      return count;
+    }
+    
+    // 向後相容：使用舊結構
+    if (list.websiteList && Array.isArray(list.websiteList)) {
+      return list.websiteList.length;
+    }
+    
+    return 0;
+  }, []);
+
+  // 構建視覺順序（根據 _insertAfterUngroupedIndex）
+  const buildVisualOrder = useCallback((list: SharedList): Array<{ type: 'ungrouped' | 'group'; data: WebsiteItem[] | TabGroup }> => {
+    const result: Array<{ type: 'ungrouped' | 'group'; data: WebsiteItem[] | TabGroup }> = [];
+    
+    // 優先使用新結構
+    if ((list.groups && Array.isArray(list.groups)) || 
+        (list.ungroupedTabs && Array.isArray(list.ungroupedTabs))) {
+      const ungroupedTabs = list.ungroupedTabs || [];
+      const groups = list.groups || [];
+      
+      // 建立索引映射：_insertAfterUngroupedIndex -> group[]
+      const groupMap = new Map<number, TabGroup[]>();
+      groups.forEach((group) => {
+        // _insertAfterUngroupedIndex 表示插入在第幾個未分組分頁之後
+        // undefined 或 null 表示插入在所有未分組分頁之後
+        const index = group._insertAfterUngroupedIndex ?? ungroupedTabs.length;
+        if (!groupMap.has(index)) {
+          groupMap.set(index, []);
+        }
+        groupMap.get(index)!.push(group);
+      });
+      
+      // 按照順序插入：先插入未分組分頁，然後在適當位置插入群組
+      for (let i = 0; i <= ungroupedTabs.length; i++) {
+        // 先插入未分組分頁（如果存在）
+        if (i < ungroupedTabs.length) {
+          result.push({ type: 'ungrouped', data: [ungroupedTabs[i]] });
+        }
+        
+        // 然後插入應該在此位置之後的群組（在插入第 i 個未分組分頁之後）
+        if (groupMap.has(i)) {
+          const groupsAtThisIndex = groupMap.get(i)!;
+          groupsAtThisIndex.forEach((group) => {
+            result.push({ type: 'group', data: group });
+          });
+        }
+      }
+      
+      return result;
+    }
+    
+    // 向後相容：使用舊結構
+    if (list.websiteList && Array.isArray(list.websiteList)) {
+      return list.websiteList.map((item) => ({ type: 'ungrouped' as const, data: [item] }));
+    }
+    
+    return [];
+  }, []);
+
   // 一鍵開啟所有分頁（僅 Chrome）
   const handleOpenAllTabs = async () => {
     if (!list || !isChrome || isOpeningTabs) return;
 
-    // 檢查是否有有效的網站列表
-    if (!list.websiteList || list.websiteList.length === 0) {
+    const urls = getAllUrls(list);
+
+    if (urls.length === 0) {
       setOpenTabsMessage('清單中沒有網站');
       setTimeout(() => setOpenTabsMessage(''), 3000);
       return;
@@ -210,8 +324,6 @@ export default function ListViewPage() {
     setOpenTabsMessage('');
 
     // 檢查 Extension 是否可用
-    // 如果 extensionAvailable 明確為 false，才顯示錯誤
-    // 如果為 null（未檢測）或 true，允許嘗試
     if (extensionAvailable === false) {
       setIsOpeningTabs(false);
       setOpenTabsMessage('⚠️ 此功能需要安裝 Tab Organizer Extension');
@@ -221,20 +333,8 @@ export default function ListViewPage() {
 
     // 透過 window.postMessage 發送訊息給 content script
     try {
-      const urls = list.websiteList
-        .map((item) => item.url)
-        .filter((url) => url && url.trim());
-
-      if (urls.length === 0) {
-        setOpenTabsMessage('沒有有效的 URL');
-        setIsOpeningTabs(false);
-        setTimeout(() => setOpenTabsMessage(''), 3000);
-        return;
-      }
-
       console.log('[handleOpenAllTabs] 準備發送訊息，URL 數量:', urls.length, urls);
       
-      // 透過 window.postMessage 發送訊息給 content script
       window.postMessage(
         {
           type: 'TAB_ORGANIZER_OPEN_TABS',
@@ -248,6 +348,25 @@ export default function ListViewPage() {
       setOpenTabsMessage(`❌ 發生錯誤: ${err.message || '未知錯誤'}`);
       setTimeout(() => setOpenTabsMessage(''), 5000);
     }
+  };
+
+  // 計算總分頁數和視覺順序
+  const totalTabCount = useMemo(() => list ? getTotalTabCount(list) : 0, [list, getTotalTabCount]);
+  const visualOrder = useMemo(() => list ? buildVisualOrder(list) : [], [list, buildVisualOrder]);
+
+  // Chrome 顏色映射
+  const getChromeColor = (color: string): string => {
+    const colorMap: Record<string, string> = {
+      grey: '#9ca3af',
+      blue: '#3b82f6',
+      red: '#ef4444',
+      yellow: '#eab308',
+      green: '#22c55e',
+      pink: '#ec4899',
+      purple: '#a855f7',
+      cyan: '#06b6d4',
+    };
+    return colorMap[color] || colorMap.grey;
   };
 
   // 複製連結
@@ -376,7 +495,7 @@ export default function ListViewPage() {
         </div>
 
         {/* 操作按鈕 */}
-        {isChrome && list.websiteList.length > 0 && (
+        {isChrome && totalTabCount > 0 && (
           <div className={styles.actions}>
             <button 
               onClick={handleOpenAllTabs} 
@@ -405,31 +524,94 @@ export default function ListViewPage() {
         {/* 網站列表 */}
         <div className={styles.listContainer}>
           <h2 className={styles.listTitle}>
-            網站列表 ({list.websiteList.length} 個)
+            網站列表 ({totalTabCount} 個)
           </h2>
-          <ul className={styles.websiteList}>
-            {list.websiteList.map((item, index) => (
-              <li key={index} className={styles.websiteItem}>
-                <div className={styles.websiteHeader}>
-                  <span className={styles.index}>{index + 1}</span>
-                  <h3 className={styles.websiteTitle}>{item.title}</h3>
-                </div>
-                <a
-                  href={item.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={styles.websiteUrl}
-                >
-                  {item.url}
-                </a>
-                {item.note && item.note.trim() && (
-                  <div className={styles.websiteNote}>
-                    {item.note}
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
+          <div className={styles.contentList}>
+            {(() => {
+              let currentIndex = 0;
+              return visualOrder.map((unit, unitIndex) => {
+                if (unit.type === 'ungrouped') {
+                  // 未分組分頁
+                  const tabs = unit.data as WebsiteItem[];
+                  return tabs.map((item, tabIndex) => {
+                    currentIndex++;
+                    return (
+                      <div key={`ungrouped-${unitIndex}-${tabIndex}`} className={styles.websiteItem}>
+                        <div className={styles.websiteHeader}>
+                          <span className={styles.index}>{currentIndex}</span>
+                          <h3 className={styles.websiteTitle}>{item.title}</h3>
+                        </div>
+                        <a
+                          href={item.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={styles.websiteUrl}
+                        >
+                          {item.url}
+                        </a>
+                        {item.note && item.note.trim() && (
+                          <div className={styles.websiteNote}>
+                            {item.note}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  });
+                } else {
+                  // 群組
+                  const group = unit.data as TabGroup;
+                  const groupStartIndex = currentIndex + 1;
+                  
+                  return (
+                    <div key={`group-${group.id}`} className={styles.groupContainer}>
+                      <div 
+                        className={styles.groupHeader}
+                        style={{ borderLeftColor: getChromeColor(group.color) }}
+                      >
+                        <div className={styles.groupTitleWrapper}>
+                          <div 
+                            className={styles.groupColorIndicator}
+                            style={{ backgroundColor: getChromeColor(group.color) }}
+                          />
+                          <h3 className={styles.groupTitle}>{group.name}</h3>
+                          {group.pinned && <span className={styles.pinnedBadge}>📌</span>}
+                        </div>
+                        <span className={styles.groupTabCount}>
+                          {group.tabs?.length || 0} 個分頁
+                        </span>
+                      </div>
+                      <div className={styles.groupTabs}>
+                        {group.tabs?.map((item, tabIndex) => {
+                          currentIndex++;
+                          return (
+                            <div key={`group-${group.id}-tab-${tabIndex}`} className={styles.websiteItem}>
+                              <div className={styles.websiteHeader}>
+                                <span className={styles.index}>{currentIndex}</span>
+                                <h3 className={styles.websiteTitle}>{item.title}</h3>
+                              </div>
+                              <a
+                                href={item.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={styles.websiteUrl}
+                              >
+                                {item.url}
+                              </a>
+                              {item.note && item.note.trim() && (
+                                <div className={styles.websiteNote}>
+                                  {item.note}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                }
+              }).flat();
+            })()}
+          </div>
         </div>
 
         {/* 返回按鈕 */}

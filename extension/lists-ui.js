@@ -1458,15 +1458,34 @@ async function updateSharedList(listId, resultEl, button) {
     return;
   }
 
-  const websiteList = list.tabs
-    .filter((tab) => tab.url)
+  // 準備新結構的資料（groups + ungroupedTabs）
+  const groups = (list.groups || []).map((group) => ({
+    id: group.id,
+    name: group.name || '未命名群組',
+    color: group.color || 'grey',
+    tabs: (group.tabs || [])
+      .filter((tab) => tab.url) // 只包含有 URL 的分頁
+      .map((tab) => ({
+        title: tab.title || '未命名分頁',
+        url: tab.url,
+        note: tab.note || '',
+      })),
+    pinned: Boolean(group.pinned),
+    _insertAfterUngroupedIndex: group._insertAfterUngroupedIndex,
+  }));
+
+  const ungroupedTabs = (list.ungroupedTabs || [])
+    .filter((tab) => tab.url) // 只包含有 URL 的分頁
     .map((tab) => ({
       title: tab.title || '未命名分頁',
       url: tab.url,
-      note: tab.note || '', // 包含備註
+      note: tab.note || '',
     }));
 
-  if (!websiteList.length) {
+  // 計算總分頁數
+  const totalTabCount = ungroupedTabs.length + groups.reduce((sum, g) => sum + g.tabs.length, 0);
+
+  if (totalTabCount === 0) {
     setShareStatusEl(resultEl, '清單內沒有有效的分頁', true);
     return;
   }
@@ -1478,7 +1497,11 @@ async function updateSharedList(listId, resultEl, button) {
     const response = await fetch(`${getShareApiUrl()}/${list.sharedInfo.randomId}/update`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ websiteList, name: list.name || '分享清單' }),
+      body: JSON.stringify({ 
+        groups, 
+        ungroupedTabs, 
+        name: list.name || '分享清單' 
+      }),
     });
 
     const result = await response.json();
@@ -1515,21 +1538,34 @@ async function publishListFor(listId, publishOptions, resultEl, button) {
     return;
   }
 
-  // 將 groups + ungroupedTabs 攤平成單一 tabs 陣列
-  const allTabs = [
-    ...(list.ungroupedTabs || []),
-    ...((list.groups || []).flatMap((g) => g.tabs || [])),
-  ];
+  // 準備新結構的資料（groups + ungroupedTabs）
+  const groups = (list.groups || []).map((group) => ({
+    id: group.id,
+    name: group.name || '未命名群組',
+    color: group.color || 'grey',
+    tabs: (group.tabs || [])
+      .filter((tab) => tab.url) // 只包含有 URL 的分頁
+      .map((tab) => ({
+        title: tab.title || '未命名分頁',
+        url: tab.url,
+        note: tab.note || '',
+      })),
+    pinned: Boolean(group.pinned),
+    _insertAfterUngroupedIndex: group._insertAfterUngroupedIndex,
+  }));
 
-  const websiteList = allTabs
-    .filter((tab) => tab.url)
+  const ungroupedTabs = (list.ungroupedTabs || [])
+    .filter((tab) => tab.url) // 只包含有 URL 的分頁
     .map((tab) => ({
       title: tab.title || '未命名分頁',
       url: tab.url,
       note: tab.note || '',
     }));
 
-  if (!websiteList.length) {
+  // 計算總分頁數
+  const totalTabCount = ungroupedTabs.length + groups.reduce((sum, g) => sum + g.tabs.length, 0);
+
+  if (totalTabCount === 0) {
     setShareStatusEl(resultEl, '清單內沒有有效的分頁', true);
     return;
   }
@@ -1540,7 +1576,8 @@ async function publishListFor(listId, publishOptions, resultEl, button) {
 
   try {
     const payload = {
-      websiteList,
+      groups,
+      ungroupedTabs,
       name: list.name || '分享清單',
       ...(publishOptions?.customId ? { customId: publishOptions.customId } : {}),
     };
