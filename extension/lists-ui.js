@@ -2944,6 +2944,12 @@ async function executeListDeletion(listId, listSection) {
     return;
   }
 
+  // 如果分享清單已經過期，直接刪除本地清單，不顯示確認視窗
+  if (!hasActiveShare(list?.sharedInfo)) {
+    await deleteLocalList(listId);
+    return;
+  }
+
   if (!listSection) {
     const listNameEl = Array.from(document.querySelectorAll('.list-name')).find(
       (el) => {
