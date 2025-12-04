@@ -259,7 +259,7 @@ export default function ListViewPage() {
     return 0;
   }, []);
 
-  // 構建視覺順序（根據 _insertAfterUngroupedIndex）
+  // 構建視覺順序（根據 _insertAfterUngroupedIndex，與 Extension 端邏輯一致）
   const buildVisualOrder = useCallback((list: SharedList): Array<{ type: 'ungrouped' | 'group'; data: WebsiteItem[] | TabGroup }> => {
     const result: Array<{ type: 'ungrouped' | 'group'; data: WebsiteItem[] | TabGroup }> = [];
     
@@ -269,32 +269,64 @@ export default function ListViewPage() {
       const ungroupedTabs = list.ungroupedTabs || [];
       const groups = list.groups || [];
       
-      // 建立索引映射：_insertAfterUngroupedIndex -> group[]
-      const groupMap = new Map<number, TabGroup[]>();
-      groups.forEach((group) => {
-        // _insertAfterUngroupedIndex 表示插入在第幾個未分組分頁之後
-        // undefined 或 null 表示插入在所有未分組分頁之後
-        const index = group._insertAfterUngroupedIndex ?? ungroupedTabs.length;
-        if (!groupMap.has(index)) {
-          groupMap.set(index, []);
-        }
-        groupMap.get(index)!.push(group);
+      // 步驟 1：先對群組按釘選狀態排序（釘選的在前）
+      const sortedGroups = [...groups].sort((a, b) => {
+        if (a.pinned && !b.pinned) return -1;
+        if (!a.pinned && b.pinned) return 1;
+        return 0;
       });
       
-      // 按照順序插入：先插入未分組分頁，然後在適當位置插入群組
-      for (let i = 0; i <= ungroupedTabs.length; i++) {
-        // 先插入未分組分頁（如果存在）
-        if (i < ungroupedTabs.length) {
-          result.push({ type: 'ungrouped', data: [ungroupedTabs[i]] });
+      // 步驟 2：分離有 _insertAfterUngroupedIndex 和沒有的群組
+      const groupsWithInsertPos = sortedGroups.filter(g => g._insertAfterUngroupedIndex !== undefined);
+      
+      if (groupsWithInsertPos.length > 0) {
+        // 步驟 3：建立插入點陣列，按 _insertAfterUngroupedIndex 排序
+        const insertPoints = groupsWithInsertPos
+          .map((g, idx) => ({
+            group: g,
+            groupIndex: sortedGroups.indexOf(g),
+            pos: g._insertAfterUngroupedIndex!
+          }))
+          .sort((a, b) => a.pos - b.pos);
+        
+        let ungroupedIdx = 0;
+        const renderedGroupIndices = new Set<number>();
+        
+        // 步驟 4：依序插入未分組分頁和群組
+        for (const insertPoint of insertPoints) {
+          // 插入未分組分頁直到達到插入點位置
+          while (ungroupedIdx < insertPoint.pos && ungroupedIdx < ungroupedTabs.length) {
+            result.push({ type: 'ungrouped', data: [ungroupedTabs[ungroupedIdx]] });
+            ungroupedIdx++;
+          }
+          
+          // 插入群組（如果還沒插入過）
+          if (!renderedGroupIndices.has(insertPoint.groupIndex)) {
+            result.push({ type: 'group', data: insertPoint.group });
+            renderedGroupIndices.add(insertPoint.groupIndex);
+          }
         }
         
-        // 然後插入應該在此位置之後的群組（在插入第 i 個未分組分頁之後）
-        if (groupMap.has(i)) {
-          const groupsAtThisIndex = groupMap.get(i)!;
-          groupsAtThisIndex.forEach((group) => {
-            result.push({ type: 'group', data: group });
-          });
+        // 步驟 5：插入剩餘的未分組分頁
+        while (ungroupedIdx < ungroupedTabs.length) {
+          result.push({ type: 'ungrouped', data: [ungroupedTabs[ungroupedIdx]] });
+          ungroupedIdx++;
         }
+        
+        // 步驟 6：插入沒有 _insertAfterUngroupedIndex 的群組（放在最後）
+        sortedGroups.forEach((group, groupIdx) => {
+          if (!renderedGroupIndices.has(groupIdx)) {
+            result.push({ type: 'group', data: group });
+          }
+        });
+      } else {
+        // 如果沒有群組設定 _insertAfterUngroupedIndex，先插入所有未分組分頁，再插入所有群組
+        ungroupedTabs.forEach((tab) => {
+          result.push({ type: 'ungrouped', data: [tab] });
+        });
+        sortedGroups.forEach((group) => {
+          result.push({ type: 'group', data: group });
+        });
       }
       
       return result;
