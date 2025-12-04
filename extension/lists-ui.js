@@ -7,6 +7,12 @@ const collapsedLists = new Set();
 const viewMode = document.body?.dataset?.view || 'popup';
 const isPageView = viewMode === 'page';
 const openFullPageButton = document.getElementById('openFullPageButton');
+// 左側欄相關變數
+const sidebarEl = document.getElementById('sidebar');
+const listNavigationEl = document.getElementById('list-navigation');
+let focusedListId = null;
+let focusedGroupId = null;
+const sidebarCollapsedLists = new Set(); // 左側欄中折疊的清單
 const getShareApiUrl = () =>
   (typeof window !== 'undefined' && window.SHARE_API_URL) || 'http://localhost:3000/api/lists';
 const sharePendingMap = new Map();
@@ -2018,6 +2024,7 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
   const groupHeader = document.createElement('div');
   groupHeader.className = 'group-header';
   groupHeader.dataset.dragType = 'group';
+  groupHeader.dataset.groupId = group.id;
   
   if (isPageView) {
     groupHeader.draggable = true;
@@ -4222,6 +4229,256 @@ async function appendUrlsToCurrentWindowWithGroups(urlsWithGroups) {
   });
 }
 
+// ========== 左側欄清單目錄功能 ==========
+
+/**
+ * 滾動到指定的清單位置
+ */
+function scrollToListItem(listId) {
+  if (!isPageView) return;
+  
+  const listSection = document.querySelector(`.list-section[data-list-id="${listId}"]`);
+  if (!listSection) {
+    return;
+  }
+  
+  // 滾動到清單位置，留出一些頂部空間
+  listSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  
+  // 添加一個短暫的高亮效果
+  listSection.style.transition = 'box-shadow 0.3s';
+  const originalBoxShadow = listSection.style.boxShadow;
+  listSection.style.boxShadow = '0 0 0 3px rgba(29, 78, 216, 0.3)';
+  setTimeout(() => {
+    listSection.style.boxShadow = originalBoxShadow;
+    setTimeout(() => {
+      listSection.style.transition = '';
+    }, 300);
+  }, 1000);
+}
+
+/**
+ * 滾動到指定的群組位置
+ */
+function scrollToGroupItem(listId, groupId) {
+  if (!isPageView) return;
+  
+  const groupHeader = document.querySelector(`.group-header[data-group-id="${groupId}"]`);
+  if (groupHeader) {
+    // 滾動到群組位置，留出一些頂部空間
+    groupHeader.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    
+    // 添加一個短暫的高亮效果
+    groupHeader.style.transition = 'background-color 0.3s';
+    const originalBg = groupHeader.style.backgroundColor;
+    groupHeader.style.backgroundColor = 'rgba(29, 78, 216, 0.1)';
+    setTimeout(() => {
+      groupHeader.style.backgroundColor = originalBg;
+      setTimeout(() => {
+        groupHeader.style.transition = '';
+      }, 300);
+    }, 1000);
+    return;
+  }
+  
+  // 如果找不到群組標題，滾動到清單位置
+  scrollToListItem(listId);
+}
+
+/**
+ * 渲染左側欄清單目錄
+ */
+function renderSidebar() {
+  if (!isPageView || !listNavigationEl) return;
+  
+  listNavigationEl.innerHTML = '';
+  
+  // 過濾和排序清單（與 renderAllLists 邏輯一致）
+  const visibleLists = allLists.filter((list) => {
+    if (isStashList(list)) {
+      return list.ungroupedTabs && list.ungroupedTabs.length > 0;
+    }
+    return true;
+  });
+  
+  const sortedLists = visibleLists.sort((a, b) => {
+    const aIsStash = isStashList(a);
+    const bIsStash = isStashList(b);
+    
+    if (aIsStash && !bIsStash) return -1;
+    if (!aIsStash && bIsStash) return 1;
+    return 0;
+  });
+  
+  if (sortedLists.length === 0) {
+    return; // 空狀態由 CSS 處理
+  }
+  
+  sortedLists.forEach((list) => {
+    const listItem = document.createElement('div');
+    listItem.className = 'sidebar-list-item';
+    if (isStashList(list)) {
+      listItem.classList.add('stash-list');
+    }
+    listItem.dataset.listId = list.id;
+    
+    // 清單項目標題
+    const header = document.createElement('button');
+    header.className = 'list-item-header';
+    
+    // 當前清單預設展開，其他清單預設折疊
+    const isCurrentList = list.id === currentListId;
+    const isCollapsed = sidebarCollapsedLists.has(list.id);
+    
+    // 如果清單不在 collapsed 集合中，且不是當前清單，則預設折疊
+    if (!isCollapsed && !isCurrentList) {
+      sidebarCollapsedLists.add(list.id);
+      header.classList.add('collapsed');
+    } else if (isCollapsed) {
+      header.classList.add('collapsed');
+    }
+    
+    // 設置 active 狀態
+    if (focusedListId === list.id && !focusedGroupId) {
+      header.classList.add('active');
+    } else if (isCurrentList && !focusedListId) {
+      // 如果沒有明確的焦點，當前清單應該高亮
+      header.classList.add('active');
+    }
+    
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'list-item-name';
+    nameSpan.textContent = list.name || '未命名清單';
+    
+    const collapseIcon = document.createElement('span');
+    collapseIcon.className = 'collapse-icon';
+    collapseIcon.textContent = '▼';
+    
+    // 點擊折疊圖示：只切換折疊狀態，不滾動
+    collapseIcon.addEventListener('click', (e) => {
+      e.stopPropagation(); // 阻止事件冒泡到 header
+      
+      // 切換折疊狀態
+      if (sidebarCollapsedLists.has(list.id)) {
+        sidebarCollapsedLists.delete(list.id);
+        header.classList.remove('collapsed');
+      } else {
+        sidebarCollapsedLists.add(list.id);
+        header.classList.add('collapsed');
+      }
+    });
+    
+    header.appendChild(nameSpan);
+    header.appendChild(collapseIcon);
+    
+    // 點擊清單標題（不包括折疊圖示）：展開/收合群組列表，並滾動到清單位置
+    header.addEventListener('click', (e) => {
+      // 如果點擊的是折疊圖示，不處理（由折疊圖示自己的事件處理）
+      if (e.target === collapseIcon || collapseIcon.contains(e.target)) {
+        return;
+      }
+      
+      e.stopPropagation();
+      
+      // 切換折疊狀態（如果點擊的是清單名稱）
+      if (sidebarCollapsedLists.has(list.id)) {
+        sidebarCollapsedLists.delete(list.id);
+        header.classList.remove('collapsed');
+      } else {
+        sidebarCollapsedLists.add(list.id);
+        header.classList.add('collapsed');
+      }
+      
+      // 滾動到清單位置
+      scrollToListItem(list.id);
+      
+      // 更新焦點狀態
+      focusedListId = list.id;
+      focusedGroupId = null;
+      updateSidebarActiveStates();
+    });
+    
+    listItem.appendChild(header);
+    
+    // 群組列表（暫存清單不顯示群組）
+    if (!isStashList(list)) {
+      const groups = list.groups || [];
+      const hasGroups = groups.some(g => g.tabs && g.tabs.length > 0);
+      
+      if (hasGroups) {
+        const groupList = document.createElement('ul');
+        groupList.className = 'group-list';
+        
+        groups.forEach((group) => {
+          if (!group.tabs || group.tabs.length === 0) return;
+          
+          const groupItem = document.createElement('li');
+          groupItem.className = 'group-item';
+          groupItem.dataset.groupId = group.id;
+          groupItem.dataset.listId = list.id;
+          
+          if (focusedListId === list.id && focusedGroupId === group.id) {
+            groupItem.classList.add('active');
+          }
+          
+          groupItem.textContent = group.name || '未命名群組';
+          
+          // 點擊群組項目：滾動到群組位置
+          groupItem.addEventListener('click', (e) => {
+            e.stopPropagation();
+            
+            scrollToGroupItem(list.id, group.id);
+            
+            // 更新焦點狀態
+            focusedListId = list.id;
+            focusedGroupId = group.id;
+            updateSidebarActiveStates();
+          });
+          
+          groupList.appendChild(groupItem);
+        });
+        
+        listItem.appendChild(groupList);
+      }
+    }
+    
+    listNavigationEl.appendChild(listItem);
+  });
+}
+
+/**
+ * 更新左側欄的 active 狀態
+ */
+function updateSidebarActiveStates() {
+  if (!isPageView || !listNavigationEl) return;
+  
+  // 清除所有 active 狀態
+  const allHeaders = listNavigationEl.querySelectorAll('.list-item-header');
+  const allGroupItems = listNavigationEl.querySelectorAll('.group-item');
+  
+  allHeaders.forEach(header => header.classList.remove('active'));
+  allGroupItems.forEach(item => item.classList.remove('active'));
+  
+  // 設置當前焦點的 active 狀態
+  if (focusedListId) {
+    const listItem = listNavigationEl.querySelector(`[data-list-id="${focusedListId}"]`);
+    if (listItem) {
+      const header = listItem.querySelector('.list-item-header');
+      if (header) {
+        header.classList.add('active');
+      }
+      
+      if (focusedGroupId) {
+        const groupItem = listItem.querySelector(`[data-group-id="${focusedGroupId}"]`);
+        if (groupItem) {
+          groupItem.classList.add('active');
+          // 如果點擊的是群組，也高亮清單標題
+        }
+      }
+    }
+  }
+}
+
 function renderAllLists() {
   listEl.innerHTML = '';
   
@@ -4255,6 +4512,7 @@ function renderAllLists() {
     const isCurrentList = list.id === currentListId;
     const listSection = document.createElement('li');
     listSection.className = `list-section ${isCurrentList ? 'current-list' : 'previous-list'}`;
+    listSection.dataset.listId = list.id; // 添加 data-list-id 以便滾動定位
     if (isStashList(list)) {
       listSection.classList.add('stash-list'); // 添加特殊 class 以便樣式區分
     }
@@ -4288,6 +4546,9 @@ function renderAllLists() {
     
     listEl.appendChild(listSection);
   });
+  
+  // 渲染左側欄清單目錄
+  renderSidebar();
 }
 
 function createAddEntryButton(listSection, list) {
@@ -4812,7 +5073,7 @@ async function fetchAllLists(clearStatus = false) {
     if (response?.status === 'ok') {
       allLists = response.lists;
       currentListId = response.currentListId;
-      renderAllLists();
+      renderAllLists(); // renderAllLists() 內部會調用 renderSidebar()
       // 只有在明確要求清除狀態時才清除，避免覆蓋重要的操作結果訊息
       if (clearStatus && allLists.length > 0) {
         statusEl.textContent = '';

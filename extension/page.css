@@ -8,8 +8,37 @@ body {
 }
 
 #page-wrapper {
-  width: min(860px, 100%);
+  width: 100%;
+  max-width: 1400px;
+  display: flex;
+  gap: 0;
+  min-height: 100vh;
+}
+
+#sidebar {
+  width: 280px;
+  min-width: 280px;
+  background: #f8fafc;
+  border-right: 1px solid #e2e8f0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+}
+
+#list-navigation {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+#main-content {
+  flex: 1;
   padding: 12px;
+  overflow-x: hidden;
+  min-width: 0;
 }
 
 section {
@@ -19,5 +48,164 @@ section {
 #tabList {
   flex: none;
   max-height: none;
+}
+
+/* ========== 左側欄清單目錄樣式 ========== */
+
+/* 清單項目容器 */
+.sidebar-list-item {
+  margin-bottom: 4px;
+}
+
+/* 清單項目標題（可折疊） */
+.list-item-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  color: #0f172a;
+  font-size: 0.9rem;
+  font-weight: 500;
+  transition: background-color 0.2s, color 0.2s;
+}
+
+.list-item-header:hover {
+  background: #f1f5f9;
+}
+
+.list-item-header.active {
+  background: #dbeafe;
+  color: #1e40af;
+  font-weight: 600;
+}
+
+/* 清單名稱 */
+.list-item-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 折疊圖示 */
+.collapse-icon {
+  font-size: 0.75rem;
+  color: #64748b;
+  transition: transform 0.2s, color 0.2s;
+  margin-left: 8px;
+  flex-shrink: 0;
+  cursor: pointer;
+  padding: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.list-item-header:hover .collapse-icon {
+  color: #475569;
+}
+
+.list-item-header.collapsed .collapse-icon {
+  transform: rotate(-90deg);
+}
+
+/* 群組列表容器 */
+.group-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  margin-left: 12px;
+  margin-top: 4px;
+  display: none;
+}
+
+.list-item-header:not(.collapsed) + .group-list {
+  display: block;
+}
+
+/* 群組項目 */
+.group-item {
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: 0.85rem;
+  color: #475569;
+  border-radius: 4px;
+  transition: background-color 0.2s, color 0.2s;
+  position: relative;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-item::before {
+  content: '';
+  position: absolute;
+  left: 8px;
+  color: #94a3b8;
+  font-size: 0.75rem;
+}
+
+.group-item:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.group-item.active {
+  background: #dbeafe;
+  color: #1e40af;
+  font-weight: 500;
+}
+
+.group-item.active::before {
+  color: #1e40af;
+}
+
+/* 暫存清單特殊樣式 */
+.sidebar-list-item.stash-list .list-item-header {
+  color: #059669;
+  font-weight: 600;
+}
+
+.sidebar-list-item.stash-list .list-item-header:hover {
+  background: #d1fae5;
+}
+
+.sidebar-list-item.stash-list .list-item-header.active {
+  background: #a7f3d0;
+  color: #047857;
+}
+
+/* 空狀態 */
+#list-navigation:empty::before {
+  content: '尚無清單';
+  display: block;
+  padding: 16px;
+  text-align: center;
+  color: #94a3b8;
+  font-size: 0.85rem;
+}
+
+/* 滾動條樣式 */
+#sidebar::-webkit-scrollbar {
+  width: 8px;
+}
+
+#sidebar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+#sidebar::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+}
+
+#sidebar::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
 }
 
