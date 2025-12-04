@@ -424,11 +424,15 @@ button:disabled {
   border: 1px solid #cbd5e1;
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.2);
-  display: flex;
+  display: none;
   flex-direction: column;
   gap: 4px;
   padding: 6px 0;
   z-index: 10;
+}
+
+.open-list-options.is-open {
+  display: flex;
 }
 
 .open-list-option {

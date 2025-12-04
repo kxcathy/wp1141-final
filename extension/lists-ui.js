@@ -4259,11 +4259,13 @@ function renderAllLists() {
     const actionsContainer = document.createElement('div');
     actionsContainer.className = 'list-actions';
     actionsContainer.appendChild(createDeleteListButton(list, listSection));
-    actionsContainer.appendChild(createRemoveDuplicatesButton(list, listSection));
-    actionsContainer.appendChild(createMergeListButton(list, listSection));
+    // 在 popup 中隱藏「移除重複項目」和「合併清單」按鈕，在 HTML 頁面中顯示
     if (isPageView) {
-      actionsContainer.appendChild(createOpenListControl(list));
+      actionsContainer.appendChild(createRemoveDuplicatesButton(list, listSection));
+      actionsContainer.appendChild(createMergeListButton(list, listSection));
     }
+    // 「開啟清單」按鈕在 popup 和 HTML 頁面中都顯示
+    actionsContainer.appendChild(createOpenListControl(list));
     listSection.appendChild(actionsContainer);
 
     const addEntryWrapper = createAddEntryButton(listSection, list);
