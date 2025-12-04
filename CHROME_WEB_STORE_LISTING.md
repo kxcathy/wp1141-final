@@ -4,13 +4,17 @@
 
 Tab Organizer is a powerful browser extension that helps you capture, organize, and manage your browser tabs efficiently. With Tab Organizer, you can:
 
-- **Capture Current Window Tabs**: Instantly save all tabs from your current browser window into organized lists with a single click
+- **Capture Current Window Tabs**: Instantly save all tabs from your current browser window into organized lists with a single click, preserving tab groups with their names and colors
+- **Tab Group Support**: Automatically preserve Chrome tab group structures (names, colors) when capturing tabs, and restore them when opening saved lists
+- **Stash List**: Quick-access temporary list for saving tabs on-the-fly without creating a formal list
+- **Context Menu Integration**: Right-click on any link to instantly add it to your stash list
+- **Bookmark Integration**: Import tabs from your existing bookmarks by selecting from your bookmark tree
 - **Create Multiple Lists**: Organize your tabs into separate lists for different projects, topics, or purposes
 - **Manage Tab Collections**: Add, remove, reorder, and rename tabs within your lists
 - **Manual Tab Entry**: Manually add URLs to your lists with custom titles
 - **Persistent Storage**: All your lists are saved locally in your browser and persist across sessions
 - **Share Lists**: Publish your tab lists to share with others via shareable links
-- **Quick Access**: Open individual tabs or entire lists directly from the extension popup
+- **Quick Access**: Open individual tabs, groups, or entire lists directly from the extension popup
 
 Perfect for researchers, developers, students, and anyone who frequently works with multiple browser tabs. Tab Organizer helps you declutter your browser while keeping important tabs organized and easily accessible.
 
@@ -56,6 +60,46 @@ The extension does not read, modify, or intercept content from websites. It only
 - Save them as part of tab lists
 
 All website access is user-initiated and transparent. The extension does not perform any background data collection or website content analysis.
+
+---
+
+## Justification for "tabGroups" Permission (要求 tabGroups 權限的理由)
+
+The extension requires the `tabGroups` permission to preserve Chrome's native tab group functionality during tab capture and restoration:
+
+1. **Capture Tab Group Structure**: When creating a new list, the extension reads existing tab group information (IDs, names, colors) to preserve the organizational structure users have established.
+2. **Restore Tab Groups**: When opening a saved list, the extension recreates Chrome tab groups with the same names and colors, allowing users to restore their complete organizational setup, not just individual tabs.
+3. **Maintain Group Hierarchy**: The extension preserves the visual order and grouping of tabs, enabling users to maintain workflow organization across browser sessions.
+
+The extension only accesses tab group information when users explicitly click "Create New List" or open a saved list containing group information. It does not monitor, modify, or track tab groups in the background. All operations are user-initiated and transparent, used solely to enhance tab organization by maintaining the visual structure users create in Chrome.
+
+---
+
+## Justification for "contextMenus" Permission (要求 contextMenus 權限的理由)
+
+The extension requires the `contextMenus` permission to provide quick-access functionality for saving links:
+
+1. **Right-Click Menu Integration**: The extension adds a "存入暫存清單" (Add to Stash List) option to the browser's right-click context menu when users right-click on links, providing a quick way to save links without opening the extension popup.
+
+2. **Quick Link Saving**: Users can instantly save any link by right-clicking and selecting the stash option, making it easy to collect links for later review.
+
+3. **Stash List Feature**: The context menu option adds links to the stash list, a temporary collection that allows users to quickly accumulate links before organizing them into formal lists.
+
+The extension uses this permission exclusively to create a single context menu item that appears only when right-clicking on links, process the link URL and title when clicked, and add the link to the stash list. It does not monitor right-click events, access context menu data without user interaction, create multiple menu items, or interfere with other context menu functionality.
+
+---
+
+## Justification for "bookmarks" Permission (要求 bookmarks 權限的理由)
+
+The extension requires the `bookmarks` permission to enable users to import tabs from their existing bookmark collections:
+
+1. **Bookmark Import Feature**: The extension provides a "從書籤選擇" (Select from Bookmarks) mode that allows users to browse their bookmark tree and select bookmarks to add to tab lists.
+
+2. **Bookmark Tree Access**: To display the bookmark tree structure in the extension's interface, the extension reads the bookmark hierarchy using `chrome.bookmarks.getTree()`, allowing users to navigate through folders and select specific bookmarks.
+
+3. **Bookmark Selection**: Users can select multiple bookmarks from different folders and add them to a list in one operation, efficiently creating tab lists from existing bookmarks.
+
+The extension only accesses bookmark data when users explicitly switch to "從書籤選擇" mode or open bookmark folders in the interface. It does not monitor bookmark changes, automatically sync bookmarks, modify or delete bookmarks, access bookmarks in the background, or track bookmark usage patterns.
 
 ---
 
@@ -135,7 +179,7 @@ Since the extension has an optional sharing feature that connects to an external
 
 **Required:**
 - ✅ Product Description
-- ✅ Permission justifications (tabs, storage, website access)
+- ✅ Permission justifications (tabs, storage, website access, tabGroups, contextMenus, bookmarks)
 - ✅ Remote code usage declaration
 - ⚠️ **Privacy Policy (strongly recommended due to optional API sharing feature)**
 

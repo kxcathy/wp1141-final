@@ -375,10 +375,47 @@ button:disabled {
   border-left: 2px solid #e2e8f0;
 }
 
-/* 移除重複項目按鈕樣式（暫時隱藏功能） */
-.remove-duplicates-button,
+/* 移除重複項目按鈕樣式 */
+.remove-duplicates-button {
+  padding: 6px 12px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  color: #475569;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.remove-duplicates-button:hover {
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+}
+
+.remove-duplicates-button:active {
+  background: #cbd5e1;
+}
+
+/* 合併清單按鈕樣式 */
 .merge-list-button {
-  display: none !important;
+  border: 1px solid #bfdbfe;
+  background: #dbeafe;
+  color: #1e40af;
+  padding: 6px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.9rem;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.merge-list-button:hover {
+  background: #bfdbfe;
+  border-color: #93c5fd;
+}
+
+.merge-list-button:active {
+  background: #93c5fd;
 }
 
 /* 重複項目移除彈出視窗樣式 */

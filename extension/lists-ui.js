@@ -52,11 +52,61 @@ function normalizeUrl(url) {
   }
 }
 
+// 取得清單中所有分頁及其位置資訊
+function getAllTabsFromList(list) {
+  if (!list) return [];
+  
+  const tabs = [];
+  
+  // 1. 未分組分頁
+  const ungroupedTabs = list.ungroupedTabs || [];
+  ungroupedTabs.forEach((tab, index) => {
+    tabs.push({
+      tab,
+      location: {
+        locationType: 'ungrouped',
+        groupId: null,
+        groupIndex: null,
+        tabIndex: index
+      }
+    });
+  });
+  
+  // 2. 群組內分頁
+  const groups = list.groups || [];
+  groups.forEach((group, groupIndex) => {
+    const groupTabs = group.tabs || [];
+    groupTabs.forEach((tab, tabIndex) => {
+      tabs.push({
+        tab,
+        location: {
+          locationType: 'group',
+          groupId: group.id,
+          groupIndex: groupIndex,
+          tabIndex: tabIndex
+        }
+      });
+    });
+  });
+  
+  return tabs;
+}
+
 // 檢測清單中的重複項目
 function findDuplicateTabs(targetListId) {
   const targetList = allLists.find((l) => l.id === targetListId);
   
-  if (!targetList || !targetList.tabs || targetList.tabs.length === 0) {
+  if (!targetList) {
+    return {
+      duplicates: [],
+      totalCount: 0
+    };
+  }
+
+  // 使用 getAllTabsFromList 取得目標清單的所有分頁
+  const targetTabsWithLocation = getAllTabsFromList(targetList);
+  
+  if (targetTabsWithLocation.length === 0) {
     return {
       duplicates: [],
       totalCount: 0
@@ -64,10 +114,9 @@ function findDuplicateTabs(targetListId) {
   }
 
   const duplicates = [];
-  const targetTabs = targetList.tabs || [];
 
   // 遍歷目標清單的每個分頁
-  targetTabs.forEach((targetTab, targetIndex) => {
+  targetTabsWithLocation.forEach(({ tab: targetTab, location: targetLocation }) => {
     if (!targetTab.url) return;
 
     const normalizedTargetUrl = normalizeUrl(targetTab.url);
@@ -78,19 +127,32 @@ function findDuplicateTabs(targetListId) {
       // 跳過目標清單本身
       if (otherList.id === targetListId) return;
 
-      if (!otherList.tabs || otherList.tabs.length === 0) return;
+      // 使用 getAllTabsFromList 取得其他清單的所有分頁
+      const otherTabsWithLocation = getAllTabsFromList(otherList);
+      
+      if (otherTabsWithLocation.length === 0) return;
 
       // 檢查其他清單中是否有相同 URL 的分頁
-      otherList.tabs.forEach((otherTab, otherIndex) => {
+      otherTabsWithLocation.forEach(({ tab: otherTab, location: otherLocation }) => {
         if (!otherTab.url) return;
 
         const normalizedOtherUrl = normalizeUrl(otherTab.url);
 
         if (normalizedTargetUrl === normalizedOtherUrl) {
+          // 取得群組名稱（如果在群組中）
+          let groupName = null;
+          if (otherLocation.locationType === 'group' && otherList.groups) {
+            const group = otherList.groups[otherLocation.groupIndex];
+            if (group) {
+              groupName = group.name || '未命名群組';
+            }
+          }
+          
           otherListsWithDuplicate.push({
             listId: otherList.id,
             listName: otherList.name || '未命名清單',
-            tabIndex: otherIndex,
+            location: otherLocation,
+            groupName: groupName,
             tab: otherTab
           });
         }
@@ -99,9 +161,19 @@ function findDuplicateTabs(targetListId) {
 
     // 如果找到重複項目，記錄下來
     if (otherListsWithDuplicate.length > 0) {
+      // 取得目標清單中的群組名稱（如果在群組中）
+      let targetGroupName = null;
+      if (targetLocation.locationType === 'group' && targetList.groups) {
+        const group = targetList.groups[targetLocation.groupIndex];
+        if (group) {
+          targetGroupName = group.name || '未命名群組';
+        }
+      }
+      
       duplicates.push({
         tab: targetTab,
-        targetListIndex: targetIndex,
+        targetLocation: targetLocation,
+        targetGroupName: targetGroupName,
         targetListId: targetListId,
         targetListName: targetList.name || '未命名清單',
         otherLists: otherListsWithDuplicate
@@ -3124,6 +3196,199 @@ function createRemoveDuplicatesButton(list, listSection) {
   return button;
 }
 
+// 顯示移除重複項目彈出視窗
+function showDuplicateRemovalModal(result, targetListId) {
+  // 如果已經有彈出視窗，先移除
+  const existingModal = document.querySelector('.duplicate-removal-modal');
+  if (existingModal) {
+    existingModal.closest('.modal-overlay')?.remove();
+  }
+
+  const { duplicates, totalCount, targetListName } = result;
+
+  // 建立遮罩層
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+
+  // 建立彈出視窗
+  const modal = document.createElement('div');
+  modal.className = 'duplicate-removal-modal';
+
+  // 標題
+  const title = document.createElement('h3');
+  title.className = 'modal-title';
+  title.textContent = '發現重複項目';
+  modal.appendChild(title);
+
+  // 統計資訊
+  const stats = document.createElement('div');
+  stats.className = 'modal-stats';
+  stats.textContent = `在「${targetListName}」中發現 ${totalCount} 個與其他清單重複的分頁`;
+  modal.appendChild(stats);
+
+  // 重複項目列表
+  const duplicatesList = document.createElement('div');
+  duplicatesList.className = 'duplicates-list';
+
+  duplicates.forEach((dup) => {
+    const duplicateItem = document.createElement('div');
+    duplicateItem.className = 'duplicate-item';
+
+    // 分頁標題
+    const tabTitle = document.createElement('div');
+    tabTitle.className = 'duplicate-tab-title';
+    tabTitle.textContent = dup.tab.title || '未命名分頁';
+    duplicateItem.appendChild(tabTitle);
+
+    // 分頁 URL
+    const tabUrl = document.createElement('div');
+    tabUrl.className = 'duplicate-tab-url';
+    tabUrl.textContent = dup.tab.url || '';
+    duplicateItem.appendChild(tabUrl);
+
+    // 在目標清單中的位置
+    const targetLocation = document.createElement('div');
+    targetLocation.className = 'duplicate-location';
+    targetLocation.style.fontSize = '0.85rem';
+    targetLocation.style.color = '#64748b';
+    targetLocation.style.marginTop = '4px';
+    
+    let locationText = '位置：';
+    if (dup.targetLocation.locationType === 'ungrouped') {
+      locationText += '未分組';
+    } else if (dup.targetLocation.locationType === 'group' && dup.targetGroupName) {
+      locationText += dup.targetGroupName;
+    } else {
+      locationText += '群組中';
+    }
+    targetLocation.textContent = locationText;
+    duplicateItem.appendChild(targetLocation);
+
+    // 在其他清單中的位置
+    const otherListsInfo = document.createElement('div');
+    otherListsInfo.className = 'duplicate-other-lists';
+    otherListsInfo.style.marginTop = '6px';
+    
+    const otherListsText = dup.otherLists.map((other) => {
+      let locationText = '';
+      if (other.location.locationType === 'ungrouped') {
+        locationText = '未分組';
+      } else if (other.location.locationType === 'group' && other.groupName) {
+        locationText = other.groupName;
+      } else {
+        locationText = '群組中';
+      }
+      return `「${other.listName}」(${locationText})`;
+    }).join('、');
+    
+    otherListsInfo.textContent = `重複於：${otherListsText}`;
+    duplicateItem.appendChild(otherListsInfo);
+
+    duplicatesList.appendChild(duplicateItem);
+  });
+
+  modal.appendChild(duplicatesList);
+
+  // 操作按鈕容器
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+
+  // 從此清單移除按鈕
+  const removeFromTargetButton = document.createElement('button');
+  removeFromTargetButton.type = 'button';
+  removeFromTargetButton.className = 'modal-button modal-button-primary';
+  removeFromTargetButton.textContent = '從此清單移除';
+  removeFromTargetButton.title = `從「${targetListName}」中移除 ${totalCount} 個重複項目`;
+  removeFromTargetButton.addEventListener('click', async () => {
+    closeModal();
+    await handleRemoveDuplicates(targetListId, 'remove-from-target', duplicates);
+  });
+
+  // 從其他清單移除按鈕
+  const removeFromOthersButton = document.createElement('button');
+  removeFromOthersButton.type = 'button';
+  removeFromOthersButton.className = 'modal-button modal-button-secondary';
+  removeFromOthersButton.textContent = '從其他清單移除';
+  removeFromOthersButton.title = '從其他清單中移除重複項目';
+  removeFromOthersButton.addEventListener('click', async () => {
+    closeModal();
+    await handleRemoveDuplicates(targetListId, 'remove-from-others', duplicates);
+  });
+
+  // 取消按鈕
+  const cancelButton = document.createElement('button');
+  cancelButton.type = 'button';
+  cancelButton.className = 'modal-button modal-button-cancel';
+  cancelButton.textContent = '取消';
+
+  actions.appendChild(removeFromTargetButton);
+  actions.appendChild(removeFromOthersButton);
+  actions.appendChild(cancelButton);
+  modal.appendChild(actions);
+
+  // 關閉彈出視窗的函數
+  const closeModal = () => {
+    overlay.remove();
+    document.removeEventListener('keydown', handleEscKey);
+  };
+
+  cancelButton.addEventListener('click', closeModal);
+
+  // 點擊遮罩層關閉
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) {
+      closeModal();
+    }
+  });
+
+  // ESC 鍵關閉
+  const handleEscKey = (e) => {
+    if (e.key === 'Escape') {
+      closeModal();
+    }
+  };
+  document.addEventListener('keydown', handleEscKey);
+
+  // 添加到頁面
+  overlay.appendChild(modal);
+  document.body.appendChild(overlay);
+}
+
+// 處理移除重複項目
+async function handleRemoveDuplicates(targetListId, action, duplicates) {
+  try {
+    statusEl.textContent = '正在移除重複項目...';
+
+    const response = await chrome.runtime.sendMessage({
+      type: 'remove-duplicate-tabs',
+      targetListId,
+      action,
+      duplicates
+    });
+
+    if (response && response.status === 'ok') {
+      const removedCount = response.removedCount || 0;
+      
+      if (action === 'remove-from-target') {
+        statusEl.textContent = `已從此清單移除 ${removedCount} 個項目`;
+      } else if (action === 'remove-from-others') {
+        statusEl.textContent = `已從其他清單移除 ${removedCount} 個項目`;
+      } else {
+        statusEl.textContent = `已移除 ${removedCount} 個項目`;
+      }
+
+      // 重新載入所有清單以更新 UI
+      await fetchAllLists(false); // 不清除狀態訊息
+    } else {
+      const errorMsg = response?.message || '未知錯誤';
+      statusEl.textContent = `移除失敗：${errorMsg}`;
+    }
+  } catch (error) {
+    console.error('移除重複項目失敗:', error);
+    statusEl.textContent = '移除重複項目時發生錯誤';
+  }
+}
+
 // 建立「合併清單」按鈕
 function createMergeListButton(list, listSection) {
   // 暫存清單不顯示合併按鈕
@@ -3160,8 +3425,30 @@ function showMergeListModal(sourceListId) {
     return;
   }
 
-  // 檢查來源清單是否有分頁
-  if (!sourceList.tabs || sourceList.tabs.length === 0) {
+  // 檢查來源清單是否有分頁（使用新結構：groups 和 ungroupedTabs）
+  let hasTabs = false;
+  
+  // 檢查 ungroupedTabs
+  if (sourceList.ungroupedTabs && Array.isArray(sourceList.ungroupedTabs) && sourceList.ungroupedTabs.length > 0) {
+    hasTabs = true;
+  }
+  
+  // 檢查所有群組中的分頁
+  if (!hasTabs && sourceList.groups && Array.isArray(sourceList.groups)) {
+    for (const group of sourceList.groups) {
+      if (group.tabs && Array.isArray(group.tabs) && group.tabs.length > 0) {
+        hasTabs = true;
+        break;
+      }
+    }
+  }
+  
+  // 向後相容：檢查舊結構 list.tabs
+  if (!hasTabs && sourceList.tabs && Array.isArray(sourceList.tabs) && sourceList.tabs.length > 0) {
+    hasTabs = true;
+  }
+  
+  if (!hasTabs) {
     statusEl.textContent = '來源清單為空，無法合併';
     return;
   }
@@ -3254,8 +3541,40 @@ function showMergeListModal(sourceListId) {
 
     const listInfo = document.createElement('div');
     listInfo.className = 'merge-list-item-info';
-    const tabCount = (list.tabs || []).length;
-    listInfo.textContent = `${tabCount} 個分頁`;
+    
+    // 計算群組數量
+    const groupCount = (list.groups && Array.isArray(list.groups)) ? list.groups.length : 0;
+    
+    // 計算總分頁數量（包含所有群組中的分頁和未分組分頁）
+    let totalTabCount = 0;
+    
+    // 計算未分組分頁數量
+    if (list.ungroupedTabs && Array.isArray(list.ungroupedTabs)) {
+      totalTabCount += list.ungroupedTabs.length;
+    }
+    
+    // 計算所有群組中的分頁數量
+    if (list.groups && Array.isArray(list.groups)) {
+      list.groups.forEach((group) => {
+        if (group.tabs && Array.isArray(group.tabs)) {
+          totalTabCount += group.tabs.length;
+        }
+      });
+    }
+    
+    // 向後相容：檢查舊結構 list.tabs
+    if (totalTabCount === 0 && list.tabs && Array.isArray(list.tabs)) {
+      totalTabCount = list.tabs.length;
+    }
+    
+    // 顯示格式：X個群組、X個分頁
+    const infoParts = [];
+    if (groupCount > 0) {
+      infoParts.push(`${groupCount} 個群組`);
+    }
+    infoParts.push(`${totalTabCount} 個分頁`);
+    listInfo.textContent = infoParts.join('、');
+    
     listItem.appendChild(listInfo);
 
     // 點擊選擇清單
@@ -3313,6 +3632,61 @@ function showMergeListModal(sourceListId) {
   // 添加到頁面
   overlay.appendChild(modal);
   document.body.appendChild(overlay);
+}
+
+// 處理合併清單的邏輯
+async function handleMergeLists(sourceListId, targetListId, mergeDirection) {
+  // 取得來源和目標清單資訊（用於顯示訊息）
+  const sourceList = allLists.find((l) => l.id === sourceListId);
+  const targetList = allLists.find((l) => l.id === targetListId);
+  
+  if (!sourceList || !targetList) {
+    statusEl.textContent = '找不到清單';
+    return;
+  }
+  
+  statusEl.textContent = '合併中...';
+  
+  try {
+    const response = await chrome.runtime.sendMessage({
+      type: 'merge-lists',
+      sourceListId,
+      targetListId,
+      mergeDirection
+    });
+    
+    if (response?.status === 'ok') {
+      // 更新清單資料
+      if (response.lists) {
+        allLists = response.lists;
+        if (response.currentListId !== undefined) {
+          currentListId = response.currentListId;
+        }
+      }
+      
+      // 顯示成功訊息
+      const sourceName = sourceList.name || '未命名清單';
+      const targetName = targetList.name || '未命名清單';
+      const mergedCount = response.mergedCount || 0;
+      
+      let successMessage = '';
+      if (mergeDirection === 'merge-to-target') {
+        successMessage = `已將「${sourceName}」合併到「${targetName}」（共 ${mergedCount} 個分頁）`;
+      } else {
+        successMessage = `已將「${targetName}」合併到「${sourceName}」（共 ${mergedCount} 個分頁）`;
+      }
+      
+      statusEl.textContent = successMessage;
+      
+      // 重新渲染所有清單
+      await fetchAllLists(false);
+    } else {
+      throw new Error(response?.message || '合併失敗');
+    }
+  } catch (error) {
+    console.error('合併清單失敗:', error);
+    statusEl.textContent = error instanceof Error ? error.message : '無法合併清單';
+  }
 }
 
 async function openListByMode(list, mode) {
@@ -3741,8 +4115,8 @@ function renderAllLists() {
   // 過濾掉空的暫存清單
   const visibleLists = allLists.filter((list) => {
     if (isStashList(list)) {
-      // 暫存清單只有在有分頁時才顯示
-      return list.tabs && list.tabs.length > 0;
+      // 暫存清單只有在有分頁時才顯示（使用 ungroupedTabs）
+      return list.ungroupedTabs && list.ungroupedTabs.length > 0;
     }
     return true;
   });

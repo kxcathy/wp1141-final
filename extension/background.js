@@ -35,7 +35,8 @@ function createStashList() {
     createdAt: Date.now(),
     sharedInfo: null,
     isStash: true, // 標記為暫存清單
-    tabs: []
+    groups: [], // 使用與其他清單一致的結構
+    ungroupedTabs: [] // 暫存清單的分頁都放在 ungroupedTabs 中
   };
 }
 
@@ -53,7 +54,8 @@ function ensureStashList() {
 // 更新 extension badge 顯示暫存清單項目數量
 async function updateStashBadge() {
   const stashList = ensureStashList();
-  const count = stashList.tabs ? stashList.tabs.length : 0;
+  // 計算 ungroupedTabs 的數量（暫存清單不使用 groups）
+  const count = stashList.ungroupedTabs ? stashList.ungroupedTabs.length : 0;
   
   if (count > 0) {
     // 顯示數量，最多顯示 99+
@@ -82,7 +84,39 @@ async function saveState() {
 const stateInitialization = loadState().then(async (state) => {
   lists =
     state.lists?.map((list) => {
-      // Migrate old format (tabs array) to new format (groups array)
+      const isStash = list.id === STASH_LIST_ID || list.isStash === true;
+      
+      // 暫存清單：將舊的 tabs 遷移到 ungroupedTabs
+      if (isStash) {
+        // 如果暫存清單還有舊的 tabs 結構，遷移到 ungroupedTabs
+        if (list.tabs && (!list.ungroupedTabs || list.ungroupedTabs.length === 0)) {
+          return {
+            ...list,
+            sharedInfo: list.sharedInfo || null,
+            isStash: true,
+            groups: [], // 暫存清單不使用 groups
+            ungroupedTabs: (list.tabs || []).map((tab) => ({
+              ...tab,
+              note: tab.note || '',
+              pinned: Boolean(tab.pinned)
+            }))
+          };
+        }
+        // 已經是新結構，確保格式正確
+        return {
+          ...list,
+          sharedInfo: list.sharedInfo || null,
+          isStash: true,
+          groups: [], // 暫存清單不使用 groups
+          ungroupedTabs: (list.ungroupedTabs || []).map((tab) => ({
+            ...tab,
+            note: tab.note || '',
+            pinned: Boolean(tab.pinned)
+          }))
+        };
+      }
+      
+      // 一般清單：Migrate old format (tabs array) to new format (groups array)
       if (list.tabs && !list.groups) {
         return {
           ...list,
@@ -98,7 +132,8 @@ const stateInitialization = loadState().then(async (state) => {
               pinned: Boolean(tab.pinned)
             })),
             pinned: false
-          }]
+          }],
+          ungroupedTabs: []
         };
       }
       // New format with groups
@@ -176,6 +211,296 @@ function findTabInList(list, url) {
 
 function findGroupInList(list, groupId) {
   return list.groups?.find((g) => g.id === groupId) || null;
+}
+
+// 根據位置資訊移除分頁
+function removeTabByLocation(list, location) {
+  if (!list || !location) return false;
+  
+  if (location.locationType === 'ungrouped') {
+    // 從 ungroupedTabs 移除
+    if (!list.ungroupedTabs || location.tabIndex < 0 || location.tabIndex >= list.ungroupedTabs.length) {
+      return false;
+    }
+    list.ungroupedTabs.splice(location.tabIndex, 1);
+    return true;
+  } else if (location.locationType === 'group') {
+    // 從群組中移除
+    if (!list.groups || location.groupIndex === null || location.groupIndex < 0 || location.groupIndex >= list.groups.length) {
+      return false;
+    }
+    const group = list.groups[location.groupIndex];
+    if (!group || !group.tabs || location.tabIndex < 0 || location.tabIndex >= group.tabs.length) {
+      return false;
+    }
+    group.tabs.splice(location.tabIndex, 1);
+    // 注意：不移除空群組，保留空群組結構
+    return true;
+  }
+  
+  return false;
+}
+
+// ========== 合併清單輔助函數 ==========
+
+/**
+ * 收集清單中所有分頁的 URL（用於去重）
+ * @param {Object} list - 清單物件
+ * @returns {Set<string>} - 標準化後的 URL 集合
+ */
+function collectAllTabsFromList(list) {
+  const urlSet = new Set();
+  
+  if (!list) return urlSet;
+  
+  // 遍歷所有群組中的分頁
+  if (list.groups && Array.isArray(list.groups)) {
+    list.groups.forEach((group) => {
+      if (group.tabs && Array.isArray(group.tabs)) {
+        group.tabs.forEach((tab) => {
+          if (tab.url) {
+            urlSet.add(normalizeUrl(tab.url));
+          }
+        });
+      }
+    });
+  }
+  
+  // 遍歷未分組的分頁
+  if (list.ungroupedTabs && Array.isArray(list.ungroupedTabs)) {
+    list.ungroupedTabs.forEach((tab) => {
+      if (tab.url) {
+        urlSet.add(normalizeUrl(tab.url));
+      }
+    });
+  }
+  
+  return urlSet;
+}
+
+/**
+ * 根據名稱查找群組（不區分大小寫）
+ * @param {Object} list - 清單物件
+ * @param {string} groupName - 群組名稱
+ * @returns {Object|null} - 找到的群組物件，或 null
+ */
+function findGroupByName(list, groupName) {
+  if (!list || !list.groups || !Array.isArray(list.groups)) {
+    return null;
+  }
+  
+  if (!groupName || typeof groupName !== 'string') {
+    return null;
+  }
+  
+  const normalizedName = groupName.trim().toLowerCase();
+  
+  return list.groups.find((group) => {
+    const groupNameStr = (group.name || '').trim().toLowerCase();
+    return groupNameStr === normalizedName;
+  }) || null;
+}
+
+/**
+ * 將分頁合併到群組（去重）
+ * @param {Object} group - 目標群組物件
+ * @param {Array} tabsToAdd - 要加入的分頁陣列
+ * @param {Set<string>} existingUrls - 已存在的 URL 集合（用於去重，會被更新）
+ * @returns {number} - 實際新增的分頁數量
+ */
+function mergeTabsIntoGroup(group, tabsToAdd, existingUrls) {
+  if (!group) {
+    throw new Error('Group is required');
+  }
+  
+  if (!group.tabs) {
+    group.tabs = [];
+  }
+  
+  if (!Array.isArray(tabsToAdd)) {
+    return 0;
+  }
+  
+  if (!existingUrls || !(existingUrls instanceof Set)) {
+    throw new Error('existingUrls must be a Set');
+  }
+  
+  let addedCount = 0;
+  
+  tabsToAdd.forEach((tab) => {
+    if (!tab) return;
+    
+    if (!tab.url) {
+      // 沒有 URL 的分頁直接加入（不進行去重檢查）
+      group.tabs.push({
+        ...tab,
+        note: tab.note || '',
+        pinned: Boolean(tab.pinned)
+      });
+      addedCount++;
+    } else {
+      const normalizedUrl = normalizeUrl(tab.url);
+      if (!existingUrls.has(normalizedUrl)) {
+        // 不重複的分頁，加入群組
+        group.tabs.push({
+          ...tab,
+          note: tab.note || '',
+          pinned: Boolean(tab.pinned)
+        });
+        // 更新 URL 集合
+        existingUrls.add(normalizedUrl);
+        addedCount++;
+      }
+      // 如果 URL 已存在，跳過（去重）
+    }
+  });
+  
+  return addedCount;
+}
+
+/**
+ * 對群組內的分頁進行排序（釘選的分頁在最前面）
+ * @param {Object} group - 群組物件（會被修改）
+ */
+function sortTabsInGroup(group) {
+  if (!group || !group.tabs || !Array.isArray(group.tabs) || group.tabs.length === 0) {
+    return;
+  }
+  
+  const pinned = [];
+  const unpinned = [];
+  
+  group.tabs.forEach((tab) => {
+    if (tab.pinned) {
+      pinned.push(tab);
+    } else {
+      unpinned.push(tab);
+    }
+  });
+  
+  // 重新組合：釘選的分頁在前，未釘選的分頁在後
+  group.tabs = [...pinned, ...unpinned];
+}
+
+/**
+ * 對清單的未分組分頁進行排序（釘選的分頁在最前面）
+ * @param {Object} list - 清單物件（會被修改）
+ */
+function sortUngroupedTabs(list) {
+  if (!list || !list.ungroupedTabs || !Array.isArray(list.ungroupedTabs) || list.ungroupedTabs.length === 0) {
+    return;
+  }
+  
+  const pinned = [];
+  const unpinned = [];
+  
+  list.ungroupedTabs.forEach((tab) => {
+    if (tab.pinned) {
+      pinned.push(tab);
+    } else {
+      unpinned.push(tab);
+    }
+  });
+  
+  // 重新組合：釘選的分頁在前，未釘選的分頁在後
+  list.ungroupedTabs = [...pinned, ...unpinned];
+}
+
+/**
+ * 對清單的群組進行排序（釘選的群組在最前面）
+ * @param {Object} list - 清單物件（會被修改）
+ */
+function sortGroupsInList(list) {
+  if (!list || !list.groups || !Array.isArray(list.groups) || list.groups.length === 0) {
+    return;
+  }
+  
+  const pinned = [];
+  const unpinned = [];
+  
+  list.groups.forEach((group) => {
+    if (group.pinned) {
+      pinned.push(group);
+    } else {
+      unpinned.push(group);
+    }
+  });
+  
+  // 重新組合：釘選的群組在前，未釘選的群組在後
+  list.groups = [...pinned, ...unpinned];
+}
+
+/**
+ * 對整個清單進行完整排序（包括群組、群組內分頁、未分組分頁）
+ * @param {Object} list - 清單物件（會被修改）
+ */
+function sortEntireList(list) {
+  if (!list) return;
+  
+  // 1. 對每個群組內的分頁排序
+  if (list.groups && Array.isArray(list.groups)) {
+    list.groups.forEach((group) => {
+      sortTabsInGroup(group);
+    });
+  }
+  
+  // 2. 對未分組分頁排序
+  sortUngroupedTabs(list);
+  
+  // 3. 對群組排序
+  sortGroupsInList(list);
+}
+
+/**
+ * 檢查清單是否為空（所有群組和 ungroupedTabs 都為空）
+ * @param {Object} list - 清單物件
+ * @returns {boolean} - true 表示清單為空
+ */
+function isListEmpty(list) {
+  if (!list) return true;
+  
+  // 檢查新結構：ungroupedTabs
+  if (list.ungroupedTabs && Array.isArray(list.ungroupedTabs) && list.ungroupedTabs.length > 0) {
+    return false;
+  }
+  
+  // 檢查新結構：所有群組中的分頁
+  if (list.groups && Array.isArray(list.groups)) {
+    for (const group of list.groups) {
+      if (group.tabs && Array.isArray(group.tabs) && group.tabs.length > 0) {
+        return false;
+      }
+    }
+  }
+  
+  // 向後相容：檢查舊結構 list.tabs（以防有未遷移的資料）
+  if (list.tabs && Array.isArray(list.tabs) && list.tabs.length > 0) {
+    return false;
+  }
+  
+  return true;
+}
+
+/**
+ * 創建新群組（用於合併時新增群組）
+ * @param {Object} sourceGroup - 來源群組（用於複製屬性）
+ * @param {Array} filteredTabs - 已過濾的分頁陣列
+ * @returns {Object} - 新群組物件
+ */
+function createNewGroup(sourceGroup, filteredTabs) {
+  return {
+    id: generateListId(),
+    chromeGroupId: null,
+    name: sourceGroup.name || '未命名群組',
+    color: sourceGroup.color || 'grey',
+    tabs: filteredTabs.map((tab) => ({
+      ...tab,
+      note: tab.note || '',
+      pinned: Boolean(tab.pinned)
+    })),
+    pinned: Boolean(sourceGroup.pinned),
+    _insertAfterUngroupedIndex: undefined // 新群組放在最後
+  };
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -295,14 +620,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const isStashList = targetList.id === STASH_LIST_ID || targetList.isStash === true;
 
-      if (isStashList) {
-        const index = (targetList.tabs || []).findIndex((tab) => tab.url === urlToDelete);
-        if (index === -1) {
-          sendResponse({ status: 'error', message: 'Tab not found' });
-          return;
-        }
-        targetList.tabs.splice(index, 1);
-      } else {
+      // 使用統一的 findTabInList 函數（暫存清單也使用 ungroupedTabs）
       const found = findTabInList(targetList, urlToDelete);
       if (!found) {
         sendResponse({ status: 'error', message: 'Tab not found' });
@@ -311,9 +629,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       if (found.isUngrouped) {
         targetList.ungroupedTabs.splice(found.tabIndex, 1);
-        } else if (found.group) {
+      } else if (found.group) {
         found.group.tabs.splice(found.tabIndex, 1);
-      }
       }
 
       saveState()
@@ -417,120 +734,189 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           return;
         }
         
-        // 確保 tabs 陣列存在
-        const sourceTabs = sourceList.tabs || [];
-        const targetTabs = targetList.tabs || [];
-        
-        if (sourceTabs.length === 0) {
+        // 檢查來源清單是否為空
+        if (isListEmpty(sourceList)) {
           sendResponse({ status: 'error', message: '來源清單為空，無法合併' });
           return;
         }
         
+        // 確保目標清單的結構存在
+        if (!targetList.groups) {
+          targetList.groups = [];
+        }
+        if (!targetList.ungroupedTabs) {
+          targetList.ungroupedTabs = [];
+        }
+        
         // 根據合併方向決定合併邏輯
-        let mergedTabs = [];
         let listToDelete = null;
+        let totalMergedCount = 0;
         
         if (mergeDirection === 'merge-to-target') {
-          // 合併過去：將來源清單的分頁合併到目標清單
-          // 先加入目標清單的分頁，再加入來源清單的分頁
-          mergedTabs = [...targetTabs];
-          
+          // 合併過去：將來源清單合併到目標清單
           // 建立目標清單的 URL 集合（用於去重）
-          const targetUrlSet = new Set();
-          targetTabs.forEach((tab) => {
-            if (tab.url) {
-              targetUrlSet.add(normalizeUrl(tab.url));
-            }
-          });
+          const existingUrls = collectAllTabsFromList(targetList);
           
-          // 加入來源清單的分頁（去重）
-          sourceTabs.forEach((tab) => {
-            if (tab.url) {
-              const normalizedUrl = normalizeUrl(tab.url);
-              if (!targetUrlSet.has(normalizedUrl)) {
-                mergedTabs.push({
+          // 處理來源清單的群組
+          if (sourceList.groups && Array.isArray(sourceList.groups)) {
+            sourceList.groups.forEach((sourceGroup) => {
+              if (!sourceGroup.tabs || sourceGroup.tabs.length === 0) {
+                return; // 跳過空群組
+              }
+              
+              // 檢查目標清單是否有同名群組
+              const existingGroup = findGroupByName(targetList, sourceGroup.name);
+              
+              if (existingGroup) {
+                // 找到同名群組，合併分頁到該群組
+                const addedCount = mergeTabsIntoGroup(existingGroup, sourceGroup.tabs, existingUrls);
+                totalMergedCount += addedCount;
+              } else {
+                // 沒找到同名群組，創建新群組
+                // 先過濾分頁（只保留不重複的）
+                const filteredTabs = [];
+                sourceGroup.tabs.forEach((tab) => {
+                  if (!tab.url) {
+                    // 沒有 URL 的分頁直接加入
+                    filteredTabs.push(tab);
+                    totalMergedCount++;
+                  } else {
+                    const normalizedUrl = normalizeUrl(tab.url);
+                    if (!existingUrls.has(normalizedUrl)) {
+                      filteredTabs.push(tab);
+                      existingUrls.add(normalizedUrl);
+                      totalMergedCount++;
+                    }
+                  }
+                });
+                
+                // 如果有不重複的分頁，創建新群組
+                if (filteredTabs.length > 0) {
+                  const newGroup = createNewGroup(sourceGroup, filteredTabs);
+                  targetList.groups.push(newGroup);
+                }
+              }
+            });
+          }
+          
+          // 處理來源清單的 ungroupedTabs
+          if (sourceList.ungroupedTabs && Array.isArray(sourceList.ungroupedTabs)) {
+            sourceList.ungroupedTabs.forEach((tab) => {
+              if (!tab.url) {
+                // 沒有 URL 的分頁直接加入
+                targetList.ungroupedTabs.push({
                   ...tab,
                   note: tab.note || '',
                   pinned: Boolean(tab.pinned)
                 });
-                targetUrlSet.add(normalizedUrl);
+                totalMergedCount++;
+              } else {
+                const normalizedUrl = normalizeUrl(tab.url);
+                if (!existingUrls.has(normalizedUrl)) {
+                  targetList.ungroupedTabs.push({
+                    ...tab,
+                    note: tab.note || '',
+                    pinned: Boolean(tab.pinned)
+                  });
+                  existingUrls.add(normalizedUrl);
+                  totalMergedCount++;
+                }
               }
-            } else {
-              // 沒有 URL 的分頁也加入
-              mergedTabs.push({
-                ...tab,
-                note: tab.note || '',
-                pinned: Boolean(tab.pinned)
-              });
-            }
-          });
+            });
+          }
           
-          // 更新目標清單
-          targetList.tabs = mergedTabs;
+          // 排序目標清單
+          sortEntireList(targetList);
+          
           listToDelete = sourceListId;
         } else if (mergeDirection === 'merge-to-source') {
-          // 合併回來：將目標清單的分頁合併到來源清單
-          // 先加入來源清單的分頁，再加入目標清單的分頁
-          mergedTabs = [...sourceTabs];
+          // 合併回來：將目標清單合併到來源清單
+          // 確保來源清單的結構存在
+          if (!sourceList.groups) {
+            sourceList.groups = [];
+          }
+          if (!sourceList.ungroupedTabs) {
+            sourceList.ungroupedTabs = [];
+          }
           
           // 建立來源清單的 URL 集合（用於去重）
-          const sourceUrlSet = new Set();
-          sourceTabs.forEach((tab) => {
-            if (tab.url) {
-              sourceUrlSet.add(normalizeUrl(tab.url));
-            }
-          });
+          const existingUrls = collectAllTabsFromList(sourceList);
           
-          // 加入目標清單的分頁（去重）
-          targetTabs.forEach((tab) => {
-            if (tab.url) {
-              const normalizedUrl = normalizeUrl(tab.url);
-              if (!sourceUrlSet.has(normalizedUrl)) {
-                mergedTabs.push({
+          // 處理目標清單的群組
+          if (targetList.groups && Array.isArray(targetList.groups)) {
+            targetList.groups.forEach((targetGroup) => {
+              if (!targetGroup.tabs || targetGroup.tabs.length === 0) {
+                return; // 跳過空群組
+              }
+              
+              // 檢查來源清單是否有同名群組
+              const existingGroup = findGroupByName(sourceList, targetGroup.name);
+              
+              if (existingGroup) {
+                // 找到同名群組，合併分頁到該群組
+                const addedCount = mergeTabsIntoGroup(existingGroup, targetGroup.tabs, existingUrls);
+                totalMergedCount += addedCount;
+              } else {
+                // 沒找到同名群組，創建新群組
+                // 先過濾分頁（只保留不重複的）
+                const filteredTabs = [];
+                targetGroup.tabs.forEach((tab) => {
+                  if (!tab.url) {
+                    // 沒有 URL 的分頁直接加入
+                    filteredTabs.push(tab);
+                    totalMergedCount++;
+                  } else {
+                    const normalizedUrl = normalizeUrl(tab.url);
+                    if (!existingUrls.has(normalizedUrl)) {
+                      filteredTabs.push(tab);
+                      existingUrls.add(normalizedUrl);
+                      totalMergedCount++;
+                    }
+                  }
+                });
+                
+                // 如果有不重複的分頁，創建新群組
+                if (filteredTabs.length > 0) {
+                  const newGroup = createNewGroup(targetGroup, filteredTabs);
+                  sourceList.groups.push(newGroup);
+                }
+              }
+            });
+          }
+          
+          // 處理目標清單的 ungroupedTabs
+          if (targetList.ungroupedTabs && Array.isArray(targetList.ungroupedTabs)) {
+            targetList.ungroupedTabs.forEach((tab) => {
+              if (!tab.url) {
+                // 沒有 URL 的分頁直接加入
+                sourceList.ungroupedTabs.push({
                   ...tab,
                   note: tab.note || '',
                   pinned: Boolean(tab.pinned)
                 });
-                sourceUrlSet.add(normalizedUrl);
+                totalMergedCount++;
+              } else {
+                const normalizedUrl = normalizeUrl(tab.url);
+                if (!existingUrls.has(normalizedUrl)) {
+                  sourceList.ungroupedTabs.push({
+                    ...tab,
+                    note: tab.note || '',
+                    pinned: Boolean(tab.pinned)
+                  });
+                  existingUrls.add(normalizedUrl);
+                  totalMergedCount++;
+                }
               }
-            } else {
-              // 沒有 URL 的分頁也加入
-              mergedTabs.push({
-                ...tab,
-                note: tab.note || '',
-                pinned: Boolean(tab.pinned)
-              });
-            }
-          });
+            });
+          }
           
-          // 更新來源清單
-          sourceList.tabs = mergedTabs;
+          // 排序來源清單
+          sortEntireList(sourceList);
+          
           listToDelete = targetListId;
         } else {
           sendResponse({ status: 'error', message: '無效的合併方向' });
           return;
-        }
-        
-        // 對合併後的分頁進行排序：釘選的分頁在最前面
-        const pinnedTabs = [];
-        const unpinnedTabs = [];
-        
-        mergedTabs.forEach((tab) => {
-          if (tab.pinned) {
-            pinnedTabs.push(tab);
-          } else {
-            unpinnedTabs.push(tab);
-          }
-        });
-        
-        // 重新組合：釘選的分頁在前，未釘選的分頁在後
-        const sortedTabs = [...pinnedTabs, ...unpinnedTabs];
-        
-        // 更新對應清單的分頁順序
-        if (mergeDirection === 'merge-to-target') {
-          targetList.tabs = sortedTabs;
-        } else {
-          sourceList.tabs = sortedTabs;
         }
         
         // 刪除對應的清單
@@ -552,7 +938,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           status: 'ok',
           lists,
           currentListId,
-          mergedCount: mergedTabs.length,
+          mergedCount: totalMergedCount,
           deletedListId: listToDelete
         });
       } catch (error) {
@@ -581,14 +967,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const isStashList = listId === STASH_LIST_ID || list.isStash === true;
 
       if (isStashList) {
-        // 暫存清單維持扁平 tabs 結構
-        if (Array.isArray(reorderedTabs)) {
-          list.tabs = reorderedTabs.map((tab) => ({
+        // 暫存清單使用 ungroupedTabs 結構（與其他清單一致）
+        if (Array.isArray(reorderedUngroupedTabs)) {
+          list.ungroupedTabs = reorderedUngroupedTabs.map((tab) => ({
+            ...tab,
+            note: tab.note || '',
+            pinned: Boolean(tab.pinned),
+          }));
+        } else if (Array.isArray(reorderedTabs)) {
+          // 向後相容：如果前端仍傳送 reorderedTabs，遷移到 ungroupedTabs
+          list.ungroupedTabs = reorderedTabs.map((tab) => ({
             ...tab,
             note: tab.note || '',
             pinned: Boolean(tab.pinned),
           }));
         }
+        // 確保 groups 為空陣列
+        list.groups = [];
       } else {
         // 一般清單使用 groups + ungroupedTabs 結構
       if (Array.isArray(reorderedGroups)) {
@@ -1001,11 +1396,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const stashList = ensureStashList();
       
+      // 確保 ungroupedTabs 存在
+      if (!stashList.ungroupedTabs) {
+        stashList.ungroupedTabs = [];
+      }
+      
       // 檢查是否已存在相同 URL（避免重複）
-      const existingIndex = stashList.tabs.findIndex((t) => t.url === tab.url);
+      const existingIndex = stashList.ungroupedTabs.findIndex((t) => t.url === tab.url);
       if (existingIndex !== -1) {
         // 如果已存在，更新標題（可能標題有變化）
-        stashList.tabs[existingIndex].title = tab.title || stashList.tabs[existingIndex].title;
+        stashList.ungroupedTabs[existingIndex].title = tab.title || stashList.ungroupedTabs[existingIndex].title;
         saveState()
           .then(async () => {
             await updateStashBadge();
@@ -1033,7 +1433,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         note: ''
       };
 
-      stashList.tabs.push(newTab);
+      stashList.ungroupedTabs.push(newTab);
 
       saveState()
         .then(async () => {
@@ -1130,48 +1530,109 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         if (action === 'remove-from-target') {
           // 從目標清單移除重複項目
-          // 需要從後往前移除，避免索引變化
-          const indicesToRemove = duplicates
-            .map(dup => dup.targetListIndex)
-            .sort((a, b) => b - a); // 降序排列
-
-          indicesToRemove.forEach(index => {
-            if (index >= 0 && index < targetList.tabs.length) {
-              targetList.tabs.splice(index, 1);
-              removedCount++;
+          // 按 locationType 分組，然後從後往前移除
+          
+          // 收集 ungroupedTabs 的索引
+          const ungroupedIndices = [];
+          // 收集群組中的索引：Map<groupIndex, Set<tabIndex>>
+          const groupIndicesMap = new Map();
+          
+          duplicates.forEach(dup => {
+            const loc = dup.targetLocation;
+            if (loc.locationType === 'ungrouped') {
+              ungroupedIndices.push(loc.tabIndex);
+            } else if (loc.locationType === 'group' && loc.groupIndex !== null) {
+              const groupIndex = loc.groupIndex;
+              if (!groupIndicesMap.has(groupIndex)) {
+                groupIndicesMap.set(groupIndex, []);
+              }
+              groupIndicesMap.get(groupIndex).push(loc.tabIndex);
+            }
+          });
+          
+          // 從後往前移除 ungroupedTabs
+          if (targetList.ungroupedTabs && ungroupedIndices.length > 0) {
+            ungroupedIndices.sort((a, b) => b - a).forEach(index => {
+              if (index >= 0 && index < targetList.ungroupedTabs.length) {
+                targetList.ungroupedTabs.splice(index, 1);
+                removedCount++;
+              }
+            });
+          }
+          
+          // 從後往前移除各群組中的分頁
+          groupIndicesMap.forEach((tabIndices, groupIndex) => {
+            const group = targetList.groups?.[groupIndex];
+            if (group && group.tabs) {
+              tabIndices.sort((a, b) => b - a).forEach(tabIndex => {
+                if (tabIndex >= 0 && tabIndex < group.tabs.length) {
+                  group.tabs.splice(tabIndex, 1);
+                  removedCount++;
+                }
+              });
             }
           });
         } else if (action === 'remove-from-others') {
           // 從其他清單移除重複項目
-          // 先收集每個清單要移除的索引，然後從後往前移除
-          const listIndicesToRemove = new Map(); // Map<listId, Set<index>>
+          // 先收集每個清單要移除的位置資訊
+          const listLocationsToRemove = new Map(); // Map<listId, Array<location>>
           
           duplicates.forEach(dup => {
             dup.otherLists.forEach(otherListInfo => {
               const listId = otherListInfo.listId;
-              if (!listIndicesToRemove.has(listId)) {
-                listIndicesToRemove.set(listId, new Set());
+              if (!listLocationsToRemove.has(listId)) {
+                listLocationsToRemove.set(listId, []);
               }
-              listIndicesToRemove.get(listId).add(otherListInfo.tabIndex);
+              listLocationsToRemove.get(listId).push(otherListInfo.location);
             });
           });
           
-          // 對每個清單，從後往前移除項目
-          listIndicesToRemove.forEach((indicesSet, listId) => {
+          // 對每個清單，按 locationType 分組，然後從後往前移除
+          listLocationsToRemove.forEach((locations, listId) => {
             const otherList = lists.find((l) => l.id === listId);
-            if (!otherList || !otherList.tabs) return;
+            if (!otherList) return;
             
-            // 將索引轉為陣列並降序排列
-            const indices = Array.from(indicesSet)
-              .filter(index => index >= 0 && index < otherList.tabs.length)
-              .sort((a, b) => b - a);
+            // 收集 ungroupedTabs 的索引
+            const ungroupedIndices = [];
+            // 收集群組中的索引：Map<groupIndex, Set<tabIndex>>
+            const groupIndicesMap = new Map();
             
-            indices.forEach(index => {
-              otherList.tabs.splice(index, 1);
-              removedCount++;
+            locations.forEach(loc => {
+              if (loc.locationType === 'ungrouped') {
+                ungroupedIndices.push(loc.tabIndex);
+              } else if (loc.locationType === 'group' && loc.groupIndex !== null) {
+                const groupIndex = loc.groupIndex;
+                if (!groupIndicesMap.has(groupIndex)) {
+                  groupIndicesMap.set(groupIndex, []);
+                }
+                groupIndicesMap.get(groupIndex).push(loc.tabIndex);
+              }
             });
             
-            if (indices.length > 0) {
+            // 從後往前移除 ungroupedTabs
+            if (otherList.ungroupedTabs && ungroupedIndices.length > 0) {
+              ungroupedIndices.sort((a, b) => b - a).forEach(index => {
+                if (index >= 0 && index < otherList.ungroupedTabs.length) {
+                  otherList.ungroupedTabs.splice(index, 1);
+                  removedCount++;
+                }
+              });
+            }
+            
+            // 從後往前移除各群組中的分頁
+            groupIndicesMap.forEach((tabIndices, groupIndex) => {
+              const group = otherList.groups?.[groupIndex];
+              if (group && group.tabs) {
+                tabIndices.sort((a, b) => b - a).forEach(tabIndex => {
+                  if (tabIndex >= 0 && tabIndex < group.tabs.length) {
+                    group.tabs.splice(tabIndex, 1);
+                    removedCount++;
+                  }
+                });
+              }
+            });
+            
+            if (ungroupedIndices.length > 0 || groupIndicesMap.size > 0) {
               affectedLists.add(listId);
             }
           });
@@ -1184,18 +1645,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const affectedListIds = Array.from(affectedLists);
         for (const listId of affectedListIds) {
           const list = lists.find((l) => l.id === listId);
-          if (list && list.tabs) {
-            // 確保 tabs 格式正確
-            list.tabs = list.tabs.map((tab) => ({
-              ...tab,
-              note: tab.note || '',
-              pinned: Boolean(tab.pinned)
-            }));
+          if (list) {
+            // 確保 ungroupedTabs 格式正確
+            if (list.ungroupedTabs) {
+              list.ungroupedTabs = list.ungroupedTabs.map((tab) => ({
+                ...tab,
+                note: tab.note || '',
+                pinned: Boolean(tab.pinned)
+              }));
+            }
+            
+            // 確保 groups 格式正確
+            if (list.groups) {
+              list.groups = list.groups.map((group) => ({
+                ...group,
+                pinned: Boolean(group.pinned),
+                tabs: (group.tabs || []).map((tab) => ({
+                  ...tab,
+                  note: tab.note || '',
+                  pinned: Boolean(tab.pinned)
+                }))
+              }));
+            }
           }
         }
 
-        // 如果更新的是暫存清單，更新 badge
-        if (targetListId === STASH_LIST_ID) {
+        // 如果受影響的清單中包含暫存清單，更新 badge
+        if (affectedListIds.includes(STASH_LIST_ID)) {
           await updateStashBadge();
         }
 
@@ -1349,11 +1825,16 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
       // 使用現有的 add-to-stash 訊息處理邏輯
       const stashList = ensureStashList();
       
+      // 確保 ungroupedTabs 存在
+      if (!stashList.ungroupedTabs) {
+        stashList.ungroupedTabs = [];
+      }
+      
       // 檢查是否已存在相同 URL
-      const existingIndex = stashList.tabs.findIndex((t) => t.url === linkUrl);
+      const existingIndex = stashList.ungroupedTabs.findIndex((t) => t.url === linkUrl);
       if (existingIndex !== -1) {
         // 如果已存在，更新標題
-        stashList.tabs[existingIndex].title = linkText || stashList.tabs[existingIndex].title;
+        stashList.ungroupedTabs[existingIndex].title = linkText || stashList.ungroupedTabs[existingIndex].title;
         saveState()
           .then(async () => {
             await updateStashBadge();
@@ -1373,7 +1854,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
         note: ''
       };
 
-      stashList.tabs.push(newTab);
+      stashList.ungroupedTabs.push(newTab);
 
       saveState()
         .then(async () => {
