@@ -2703,19 +2703,60 @@ function createShareControls(list) {
     return document.createElement('div'); // 返回空元素以保持佈局
   }
   
+  const wrapper = document.createElement('div');
+  wrapper.className = 'share-controls-wrapper';
+  
+  // 創建按鈕
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'add-entry-button';
+  const shareIsActive = hasActiveShare(list.sharedInfo);
+  button.textContent = shareIsActive ? '顯示分享資訊' : '分享清單';
+  
+  // 創建可展開的面板
   const panel = document.createElement('div');
   panel.className = 'share-controls';
+  panel.style.display = 'none'; // 預設隱藏
+  
   const statusEl = document.createElement('div');
   statusEl.className = 'share-status';
   statusEl.dataset.listId = list.id;
 
-  const shareIsActive = hasActiveShare(list.sharedInfo);
+  // 切換展開/收合
+  const togglePanel = () => {
+    const isVisible = panel.style.display !== 'none';
+    panel.style.display = isVisible ? 'none' : 'block';
+    if (shareIsActive) {
+      button.textContent = isVisible ? '顯示分享資訊' : '顯示分享資訊';
+    } else {
+      button.textContent = isVisible ? '分享清單' : '分享清單';
+    }
+  };
+
+  button.addEventListener('click', () => {
+    togglePanel();
+  });
+
+  // 取消按鈕
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.textContent = '取消';
+  cancelBtn.className = 'share-cancel-button';
+  cancelBtn.addEventListener('click', () => {
+    panel.style.display = 'none';
+    if (shareIsActive) {
+      button.textContent = '顯示分享資訊';
+    } else {
+      button.textContent = '分享清單';
+    }
+  });
 
   if (shareIsActive) {
+    // 已分享：顯示分享資訊
     renderShareInfo(statusEl, list.sharedInfo);
 
-  const actionRow = document.createElement('div');
-  actionRow.className = 'share-actions share-actions--info';
+    const actionRow = document.createElement('div');
+    actionRow.className = 'share-actions share-actions--info';
     const rightCol = document.createElement('div');
     rightCol.className = 'secondary-actions secondary-actions--stack';
 
@@ -2729,106 +2770,123 @@ function createShareControls(list) {
     rightCol.appendChild(updateBtn);
     rightCol.appendChild(createCustomIdEditor(list));
     actionRow.appendChild(rightCol);
+    
     panel.appendChild(statusEl);
     panel.appendChild(actionRow);
-    return panel;
-  }
+    
+    // 在最下方添加取消按鈕
+    const cancelRow = document.createElement('div');
+    cancelRow.className = 'share-cancel-row';
+    cancelRow.appendChild(cancelBtn);
+    panel.appendChild(cancelRow);
+  } else {
+    // 未分享：顯示發布表單
+    const durationField = document.createElement('div');
+    durationField.className = 'share-field duration-group';
+    const durationLabel = document.createElement('label');
+    durationLabel.textContent = '有效期限';
+    durationField.appendChild(durationLabel);
 
-  const durationField = document.createElement('div');
-  durationField.className = 'share-field duration-group';
-  const durationLabel = document.createElement('label');
-  durationLabel.textContent = '有效期限';
-  durationField.appendChild(durationLabel);
+    const durationInputsWrap = document.createElement('div');
+    durationInputsWrap.className = 'duration-inputs';
 
-  const durationInputsWrap = document.createElement('div');
-  durationInputsWrap.className = 'duration-inputs';
+    const createNumberInput = (ariaLabel, unitLabel) => {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'duration-input-wrapper';
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.min = '0';
+      input.inputMode = 'numeric';
+      input.placeholder = '0';
+      input.setAttribute('aria-label', ariaLabel);
+      const suffix = document.createElement('span');
+      suffix.className = 'duration-unit';
+      suffix.textContent = unitLabel;
+      wrapper.appendChild(input);
+      wrapper.appendChild(suffix);
+      return { wrapper, input };
+    };
 
-  const createNumberInput = (ariaLabel, unitLabel) => {
-    const wrapper = document.createElement('div');
-    wrapper.className = 'duration-input-wrapper';
-    const input = document.createElement('input');
-    input.type = 'number';
-    input.min = '0';
-    input.inputMode = 'numeric';
-    input.placeholder = '0';
-    input.setAttribute('aria-label', ariaLabel);
-    const suffix = document.createElement('span');
-    suffix.className = 'duration-unit';
-    suffix.textContent = unitLabel;
-    wrapper.appendChild(input);
-    wrapper.appendChild(suffix);
-    return { wrapper, input };
-  };
+    const { wrapper: dayWrapper, input: dayInput } = createNumberInput('天數', '天');
+    const { wrapper: hourWrapper, input: hourInput } = createNumberInput('小時數', '小時');
+    const { wrapper: minuteWrapper, input: minuteInput } = createNumberInput('分鐘數', '分鐘');
 
-  const { wrapper: dayWrapper, input: dayInput } = createNumberInput('天數', '天');
-  const { wrapper: hourWrapper, input: hourInput } = createNumberInput('小時數', '小時');
-  const { wrapper: minuteWrapper, input: minuteInput } = createNumberInput('分鐘數', '分鐘');
+    durationInputsWrap.appendChild(dayWrapper);
+    durationInputsWrap.appendChild(hourWrapper);
+    durationInputsWrap.appendChild(minuteWrapper);
 
-  durationInputsWrap.appendChild(dayWrapper);
-  durationInputsWrap.appendChild(hourWrapper);
-  durationInputsWrap.appendChild(minuteWrapper);
+    const durationHint = document.createElement('small');
+    durationHint.textContent = '至少輸入一項數字即可，預設為七天';
 
-  const durationHint = document.createElement('small');
-  durationHint.textContent = '至少輸入一項數字即可，預設為七天';
+    durationField.appendChild(durationInputsWrap);
+    durationField.appendChild(durationHint);
 
-  durationField.appendChild(durationInputsWrap);
-  durationField.appendChild(durationHint);
+    const customField = document.createElement('div');
+    customField.className = 'share-field';
+    const customLabel = document.createElement('label');
+    customLabel.textContent = '自訂 ID（可選）';
+    const customInput = document.createElement('input');
+    customInput.type = 'text';
+    customInput.placeholder = '例如：my-list';
+    const customHint = document.createElement('small');
+    customHint.textContent = '僅可包含字母、數字、連字號(-)、底線(_)';
+    customField.appendChild(customLabel);
+    customField.appendChild(customInput);
+    customField.appendChild(customHint);
 
-  const customField = document.createElement('div');
-  customField.className = 'share-field';
-  const customLabel = document.createElement('label');
-  customLabel.textContent = '自訂 ID（可選）';
-  const customInput = document.createElement('input');
-  customInput.type = 'text';
-  customInput.placeholder = '例如：my-list';
-  const customHint = document.createElement('small');
-  customHint.textContent = '僅可包含字母、數字、連字號(-)、底線(_)';
-  customField.appendChild(customLabel);
-  customField.appendChild(customInput);
-  customField.appendChild(customHint);
+    const publishBtn = document.createElement('button');
+    publishBtn.type = 'button';
+    publishBtn.textContent = '發布清單';
+    publishBtn.addEventListener('click', () => {
+      const customDuration = parseDurationInputs(dayInput.value, hourInput.value, minuteInput.value);
+      const customId = customInput.value.trim();
+      const statusTarget = statusElFor(list.id);
 
-  const publishBtn = document.createElement('button');
-  publishBtn.type = 'button';
-  publishBtn.textContent = '發布清單';
-  publishBtn.addEventListener('click', () => {
-    const customDuration = parseDurationInputs(dayInput.value, hourInput.value, minuteInput.value);
-    const customId = customInput.value.trim();
-    const statusTarget = statusElFor(list.id);
+      if (!customDuration.valid) {
+        setShareStatusEl(statusTarget, '請輸入有效的天/小時/分鐘數，至少一個需要大於 0', true);
+        return;
+      }
 
-    if (!customDuration.valid) {
-      setShareStatusEl(statusTarget, '請輸入有效的天/小時/分鐘數，至少一個需要大於 0', true);
-      return;
+      publishListFor(
+        list.id,
+        {
+          expireDuration: customDuration.durationText,
+          customId,
+        },
+        statusTarget,
+        publishBtn
+      );
+    });
+
+    const actionRow = document.createElement('div');
+    actionRow.className = 'share-actions';
+    const primaryActions = document.createElement('div');
+    primaryActions.className = 'primary-actions';
+    primaryActions.appendChild(customField);
+    const secondaryActions = document.createElement('div');
+    secondaryActions.className = 'secondary-actions';
+    
+    // 左邊是發布清單，右邊是取消
+    const buttonGroup = document.createElement('div');
+    buttonGroup.className = 'share-button-group';
+    buttonGroup.appendChild(publishBtn);
+    buttonGroup.appendChild(cancelBtn);
+    secondaryActions.appendChild(buttonGroup);
+    
+    actionRow.appendChild(primaryActions);
+    actionRow.appendChild(secondaryActions);
+
+    panel.appendChild(durationField);
+    panel.appendChild(actionRow);
+    if (list.sharedInfo && list.sharedInfo.expireTime && list.sharedInfo.expireTime <= Date.now()) {
+      setShareStatusEl(statusEl, '上次分享已過期，請重新發布');
     }
-
-    publishListFor(
-      list.id,
-      {
-        expireDuration: customDuration.durationText,
-        customId,
-      },
-      statusTarget,
-      publishBtn
-    );
-  });
-
-  const actionRow = document.createElement('div');
-  actionRow.className = 'share-actions';
-  const primaryActions = document.createElement('div');
-  primaryActions.className = 'primary-actions';
-  primaryActions.appendChild(customField);
-  const secondaryActions = document.createElement('div');
-  secondaryActions.className = 'secondary-actions';
-  secondaryActions.appendChild(publishBtn);
-  actionRow.appendChild(primaryActions);
-  actionRow.appendChild(secondaryActions);
-
-  panel.appendChild(durationField);
-  panel.appendChild(actionRow);
-  if (list.sharedInfo && list.sharedInfo.expireTime && list.sharedInfo.expireTime <= Date.now()) {
-    setShareStatusEl(statusEl, '上次分享已過期，請重新發布');
+    panel.appendChild(statusEl);
   }
-  panel.appendChild(statusEl);
-  return panel;
+
+  wrapper.appendChild(button);
+  wrapper.appendChild(panel);
+  return wrapper;
 }
 
 function createDeleteListButton(list, listSection) {

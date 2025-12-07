@@ -1081,6 +1081,39 @@ button:disabled {
   width: 100%;
 }
 
+.share-button-group {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.share-button-group button {
+  flex: 1;
+  min-width: 0;
+}
+
+.share-cancel-button {
+  background: #e2e8f0 !important;
+  color: #475569 !important;
+}
+
+.share-cancel-button:hover:not(:disabled) {
+  background: #cbd5e1 !important;
+}
+
+.share-cancel-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.share-cancel-row .share-cancel-button {
+  min-width: 100px;
+  width: auto;
+}
+
 .share-controls button {
   border: none;
   background: #1936c9;
