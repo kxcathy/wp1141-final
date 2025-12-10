@@ -25,6 +25,28 @@ body {
   position: sticky;
   top: 0;
   height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+#sidebar-logo {
+  width: 50px;
+  height: 50px;
+  min-width: 50px;
+  min-height: 50px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 8px;
+  flex-shrink: 0;
+  margin: 15px 20px 5px 20px;
+}
+
+#sidebar-logo svg {
+  width: 48px;
+  height: 48px;
+  fill: #1d4ed8;
 }
 
 #list-navigation {
@@ -32,6 +54,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  flex: 1;
+  overflow-y: auto;
 }
 
 #main-content {
@@ -50,10 +74,170 @@ body {
   top: 0;
   z-index: 100;
   background: #f8fafc;
-  padding: 12px;
+  padding: 18px;
   border-bottom: 1px solid #e2e8f0;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
   flex-shrink: 0;
+}
+
+#main-content > header h1 {
+  font-size: 1.5rem;
+}
+
+/* captureButton 樣式與 open-list-main 一致 */
+#main-content > header #captureButton {
+  border: none;
+  background: #1d4ed8;
+  color: #fff;
+  padding: 6px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 0.9rem;
+  transition: background 0.2s;
+}
+
+#main-content > header #captureButton:hover {
+  background: #1e40af;
+}
+
+#main-content > header #captureButton:active {
+  background: #1e3a8a;
+}
+
+/* ========== Toast 通知樣式 ========== */
+#toast-container {
+  position: fixed;
+  top: 76px; /* header 下方，預留足夠空間 */
+  right: 12px; /* sidebar (280px) + main-content padding (12px) */
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none; /* 允許點擊穿透，但 toast 本身可點擊 */
+  max-width: 400px;
+}
+
+.toast {
+  pointer-events: auto; /* toast 本身可點擊 */
+  padding: 12px 16px;
+  padding-bottom: 15px; /* 為進度條預留空間 */
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 200px;
+  max-width: 400px;
+  position: relative;
+  overflow: hidden;
+  animation: toast-slide-in 0.3s ease-out;
+  transition: opacity 0.3s ease-out, transform 0.3s ease-out;
+}
+
+.toast--exiting {
+  opacity: 0;
+  transform: translateX(100%);
+}
+
+/* Toast 進度條 */
+.toast-progress {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.3);
+  border-radius: 0 0 8px 8px;
+  width: 100%;
+  transform-origin: left;
+}
+
+.toast-progress-bar {
+  height: 100%;
+  background: rgba(255, 255, 255, 0.6);
+  border-radius: 0 0 8px 8px;
+  width: 100%;
+  transform-origin: right;
+  animation: toast-progress linear forwards;
+  animation-fill-mode: forwards;
+}
+
+/* Toast 類型樣式 */
+.toast--success {
+  background: #10b981;
+  color: #fff;
+}
+
+.toast--error {
+  background: #ef4444;
+  color: #fff;
+}
+
+.toast--info {
+  background: #3b82f6;
+  color: #fff;
+}
+
+.toast--loading {
+  background: #6b7280;
+  color: #fff;
+}
+
+/* Toast 內容 */
+.toast-content {
+  flex: 1;
+  word-wrap: break-word;
+}
+
+/* Toast 關閉按鈕 */
+.toast-close {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.8;
+  transition: opacity 0.2s;
+  flex-shrink: 0;
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+.toast-close:hover {
+  opacity: 1;
+}
+
+/* Toast 進入動畫（從右側） */
+@keyframes toast-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Toast 進度條動畫 */
+@keyframes toast-progress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
 }
 
 #main-content > section {
@@ -115,7 +299,7 @@ body {
   font-size: 0.75rem;
   color: #64748b;
   transition: transform 0.2s, color 0.2s;
-  margin-left: 8px;
+  margin-right: 8px;
   flex-shrink: 0;
   cursor: pointer;
   padding: 2px;
@@ -137,7 +321,7 @@ body {
   list-style: none;
   padding: 0;
   margin: 0;
-  margin-left: 12px;
+  margin-left: 24px;
   margin-top: 4px;
   display: none;
 }
@@ -183,20 +367,7 @@ body {
   color: #1e40af;
 }
 
-/* 暫存清單特殊樣式 */
-.sidebar-list-item.stash-list .list-item-header {
-  color: #059669;
-  font-weight: 600;
-}
-
-.sidebar-list-item.stash-list .list-item-header:hover {
-  background: #d1fae5;
-}
-
-.sidebar-list-item.stash-list .list-item-header.active {
-  background: #a7f3d0;
-  color: #047857;
-}
+/* 暫存清單特殊樣式 - 移除綠色樣式，使用一般樣式 */
 
 /* 空狀態 */
 #list-navigation:empty::before {

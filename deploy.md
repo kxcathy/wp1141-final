@@ -12,3 +12,4 @@
 - 修改後需重新打包或重新載入 Extension，才能生效。
 - 若 Extension 已載入，也可透過 `chrome://extensions` → 你的 Extension →「擴充功能選項」來設定 API URL，但請確認已輸入正確的正式網址。
 
+

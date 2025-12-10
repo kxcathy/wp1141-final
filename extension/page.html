@@ -9,16 +9,17 @@
   <body data-view="page">
     <div id="page-wrapper">
       <aside id="sidebar">
+        <div id="sidebar-logo"></div>
         <nav id="list-navigation" aria-label="清單目錄">
           <!-- 清單項目將動態生成 -->
         </nav>
       </aside>
       <main id="main-content">
         <header>
-          <h1>整理分頁</h1>
+          <h1>Tab Organizer</h1>
           <button id="captureButton">建立新清單</button>
         </header>
-        <section id="status" aria-live="polite"></section>
+        <div id="toast-container" aria-live="polite" aria-atomic="true"></div>
         <section>
           <ul id="tabList" aria-live="polite"></ul>
         </section>

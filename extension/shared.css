@@ -25,12 +25,12 @@ header {
 .capture-controls {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   position: relative;
 }
 
 .capture-mode-display {
-  font-size: 0.8rem;
+  font-size: 0.9rem;
   opacity: 0.9;
   margin-left: 6px;
 }
@@ -97,12 +97,7 @@ button:disabled {
   cursor: progress;
 }
 
-#status {
-  min-height: 1rem;
-  margin: 8px 0;
-  font-size: 0.85rem;
-  color: #475569;
-}
+/* #status 已移除，改用 toast 通知系統 */
 
 #tabList {
   list-style: none;
@@ -120,18 +115,12 @@ button:disabled {
   background: #fff;
   border-radius: 8px;
   border: 1px solid #e2e8f0;
+  scroll-margin-top: 75px; /* 避開 header，留出空間 */
   position: relative;
   overflow: visible;
 }
 
-.list-section.current-list {
-  border-color: #1936c9;
-  box-shadow: 0 2px 4px rgba(25, 54, 201, 0.1);
-}
 
-.list-section.previous-list {
-  opacity: 0.85;
-}
 
 .list-name-container {
   margin-bottom: 8px;
@@ -155,7 +144,7 @@ button:disabled {
   padding: 8px;
   background: #f8fafc;
   color: #0f172a;
-  font-size: 0.95rem;
+  font-size: 0.85rem;
   font-weight: 600;
   cursor: pointer;
   transition: border-color 0.2s, background 0.2s;
@@ -164,6 +153,24 @@ button:disabled {
 .add-entry-button:hover {
   border-color: #64748b;
   background: #eef2ff;
+}
+
+/* 新增分頁彈出視窗樣式 */
+.add-entry-modal {
+  background: #fff;
+  border-radius: 12px;
+  padding: 24px;
+  max-width: 500px;
+  width: 100%;
+  max-height: 80vh;
+  overflow-y: auto;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+}
+
+.add-entry-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .inline-add-form {
@@ -180,16 +187,21 @@ button:disabled {
 
 .inline-add-input {
   width: 100%;
-  padding: 8px 10px;
-  border-radius: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
   border: 1px solid #cbd5e1;
   font-size: 0.95rem;
+  font-family: inherit;
 }
 
 .inline-add-input:focus {
   border-color: #2563eb;
   outline: none;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
+}
+
+.add-entry-form .inline-add-input {
+  padding: 12px;
 }
 
 .inline-add-actions {
@@ -225,7 +237,7 @@ button:disabled {
 .add-entry-mode-toggle {
   display: flex;
   gap: 4px;
-  margin-bottom: 8px;
+  margin-bottom: 4px;
   border-bottom: 1px solid #e2e8f0;
   padding-bottom: 8px;
 }
@@ -478,11 +490,22 @@ button:disabled {
   background: #f8fafc;
 }
 
+.duplicate-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
 .duplicate-tab-title {
   font-weight: 600;
   color: #0f172a;
-  margin-bottom: 4px;
   font-size: 0.95rem;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .duplicate-tab-url {
@@ -495,7 +518,6 @@ button:disabled {
 .duplicate-other-lists {
   font-size: 0.85rem;
   color: #475569;
-  font-style: italic;
 }
 
 .modal-actions {
@@ -585,7 +607,7 @@ button:disabled {
 
 .collapse-button {
   background: transparent;
-  border: 1px solid #cbd5e1;
+  border: none;
   color: #64748b;
   padding: 2px 6px;
   border-radius: 4px;
@@ -620,9 +642,11 @@ button:disabled {
   cursor: pointer;
   transition: background 0.2s;
   color: #0f172a;
-  flex: 0 1 auto;
+  flex: 1;
   min-width: 0;
-  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .list-name:hover {
@@ -693,6 +717,7 @@ button:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 0.9rem;
 }
 
 .tab-title:hover {
@@ -701,32 +726,38 @@ button:disabled {
 
 .pin-button {
   background: transparent;
-  border: 1px solid #cbd5e1;
   color: #64748b;
-  padding: 2px 6px;
-  border-radius: 4px;
+  padding: 0;
   cursor: pointer;
-  font-size: 0.85rem;
+  font-size: 0.9rem;
   line-height: 1.2;
   flex-shrink: 0;
-  transition: all 0.2s;
+  transition: color 0.2s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+}
+
+.pin-button svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
 }
 
 .pin-button--active {
-  background: #e0f2fe;
-  border-color: #38bdf8;
-  color: #0284c7;
+  color: #0ea5e9;
 }
 
 .pin-button:hover {
-  background: #f1f5f9;
-  border-color: #94a3b8;
+  color: #06b6d4;
 }
 
 .tab-url {
   flex: 1;
   min-width: 0;
-  font-size: 0.75rem;
+  font-size: 0.9rem;
   word-break: break-all;
   color: #2563eb;
   text-decoration: none;
@@ -745,18 +776,28 @@ button:disabled {
 
 .note-button {
   background: transparent;
-  border: 1px solid #cbd5e1;
   color: #64748b;
-  padding: 2px 6px;
-  border-radius: 4px;
+  padding: 0;
   cursor: pointer;
-  font-size: 0.75rem;
+  font-size: 0.9rem;
+  line-height: 1.2;
   flex-shrink: 0;
+  transition: color 0.2s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+}
+
+.note-button svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
 }
 
 .note-button:hover {
-  background: #f1f5f9;
-  border-color: #94a3b8;
+  color: #3b82f6;
 }
 
 .tab-note {
@@ -773,27 +814,32 @@ button:disabled {
   color: #cbd5e1;
 }
 
-.note-editor {
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
+/* 編輯備註彈出視窗樣式 */
+.note-editor-modal {
   background: #fff;
-  border-radius: 10px;
-  border: 1px solid #cbd5e1;
-  box-shadow: 0 20px 60px rgba(15, 23, 42, 0.3);
-  padding: 12px;
-  width: min(360px, 90vw);
-  z-index: 100;
+  border-radius: 12px;
+  padding: 24px;
+  max-width: 500px;
+  width: 100%;
+  max-height: 80vh;
+  overflow-y: auto;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+}
+
+.note-editor-input-container {
+  margin-bottom: 20px;
 }
 
 .note-editor-input {
   width: 100%;
   border-radius: 8px;
   border: 1px solid #cbd5e1;
-  padding: 8px 10px;
-  resize: none;
-  font-size: 0.9rem;
+  padding: 12px;
+  resize: vertical;
+  font-size: 0.95rem;
+  font-family: inherit;
+  line-height: 1.5;
+  min-height: 120px;
 }
 
 .note-editor-input:focus {
@@ -802,78 +848,68 @@ button:disabled {
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
 }
 
-.note-editor-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.note-editor-actions button {
-  padding: 6px 12px;
-  border-radius: 8px;
-  border: none;
-  cursor: pointer;
-  font-size: 0.85rem;
-  font-weight: 600;
-}
-
-.note-editor-confirm {
-  background: #2563eb;
-  color: #fff;
-}
-
-.note-editor-cancel {
-  background: #e5e7eb;
-  color: #0f172a;
+.note-editor-input::placeholder {
+  color: #94a3b8;
 }
 
 .copy-button {
   background: transparent;
-  border: 1px solid #cbd5e1;
   color: #64748b;
-  padding: 2px 6px;
-  border-radius: 4px;
+  padding: 0;
   cursor: pointer;
-  font-size: 0.85rem;
+  font-size: 0.9rem;
   line-height: 1.2;
   flex-shrink: 0;
-  transition: all 0.2s;
+  transition: color 0.2s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+}
+
+.copy-button svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
 }
 
 .copy-button:hover {
-  background: #f1f5f9;
-  border-color: #94a3b8;
-  color: #475569;
+  color: #3b82f6;
 }
 
 .copy-button:active {
-  background: #e2e8f0;
+  color: #60a5fa;
 }
 
 .delete-button {
   background: transparent;
-  border: 1px solid #cbd5e1;
   color: #64748b;
-  padding: 2px 6px;
-  border-radius: 4px;
+  padding: 0;
   cursor: pointer;
-  font-size: 0.85rem;
+  font-size: 0.9rem;
   line-height: 1.2;
   flex-shrink: 0;
-  transition: all 0.2s;
+  transition: color 0.2s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+}
+
+.delete-button svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
 }
 
 .delete-button:hover {
-  background: #fee2e2;
-  border-color: #fca5a5;
   color: #dc2626;
-  transform: scale(1.05);
 }
 
 .delete-button:active {
-  background: #fecaca;
-  transform: scale(0.98);
+  color: #b91c1c;
 }
 
 .share-controls {
@@ -1302,9 +1338,6 @@ body[data-view="page"] .tabs-container li.drag-over {
   margin-bottom: 20px;
   max-height: 300px;
   overflow-y: auto;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 8px;
 }
 
 .merge-list-item {
@@ -1390,6 +1423,7 @@ body[data-view="page"] .group-tail-drop-target.drag-over {
   gap: 8px;
   margin-bottom: 12px;
   padding-bottom: 8px;
+  scroll-margin-top: 88px; /* 避開 header，留出空間 */
   border-bottom: 1px solid #e2e8f0;
 }
 
