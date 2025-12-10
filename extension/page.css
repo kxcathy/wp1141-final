@@ -36,13 +36,30 @@ body {
 
 #main-content {
   flex: 1;
-  padding: 12px;
+  padding: 0;
   overflow-x: hidden;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow-y: auto;
 }
 
-section {
+#main-content > header {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  background: #f8fafc;
+  padding: 12px;
+  border-bottom: 1px solid #e2e8f0;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  flex-shrink: 0;
+}
+
+#main-content > section {
+  padding: 12px;
   padding-bottom: 24px;
+  flex-shrink: 0;
 }
 
 #tabList {

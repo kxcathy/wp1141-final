@@ -1791,20 +1791,26 @@ async function publishListFor(listId, publishOptions, resultEl, button) {
   }
 
   // 準備新結構的資料（groups + ungroupedTabs）
-  const groups = (list.groups || []).map((group) => ({
-    id: group.id,
-    name: group.name || '未命名群組',
-    color: group.color || 'grey',
-    tabs: (group.tabs || [])
-      .filter((tab) => tab.url) // 只包含有 URL 的分頁
-      .map((tab) => ({
-        title: tab.title || '未命名分頁',
-        url: tab.url,
-        note: tab.note || '',
-      })),
-    pinned: Boolean(group.pinned),
-    _insertAfterUngroupedIndex: group._insertAfterUngroupedIndex,
-  }));
+  const groups = (list.groups || [])
+    .filter((group) => group.id) // 只包含有 id 的群組
+    .map((group) => {
+      const filteredTabs = (group.tabs || [])
+        .filter((tab) => tab.url) // 只包含有 URL 的分頁
+        .map((tab) => ({
+          title: tab.title || '未命名分頁',
+          url: tab.url,
+          note: tab.note || '',
+        }));
+      
+      return {
+        id: group.id,
+        name: group.name || '未命名群組',
+        color: group.color || 'grey',
+        tabs: filteredTabs,
+        pinned: Boolean(group.pinned),
+      };
+    })
+    .filter((group) => group.tabs.length > 0); // 過濾掉空群組
 
   const ungroupedTabs = (list.ungroupedTabs || [])
     .filter((tab) => tab.url) // 只包含有 URL 的分頁
@@ -1827,12 +1833,19 @@ async function publishListFor(listId, publishOptions, resultEl, button) {
   setShareStatusEl(resultEl, '發布中…');
 
   try {
+    // 構建 payload，確保格式正確
+    // API 要求至少有一個非空陣列（groups 或 ungroupedTabs）
+    // 我們已經確保 totalTabCount > 0，所以至少有一個非空陣列
     const payload = {
-      groups,
-      ungroupedTabs,
       name: list.name || '分享清單',
-      ...(publishOptions?.customId ? { customId: publishOptions.customId } : {}),
+      groups: groups.length > 0 ? groups : [],
+      ungroupedTabs: ungroupedTabs.length > 0 ? ungroupedTabs : [],
     };
+
+    // 添加自訂 ID（如果有）
+    if (publishOptions?.customId) {
+      payload.customId = publishOptions.customId.trim();
+    }
 
     if (publishOptions?.expireDuration) {
       payload.expireDuration = publishOptions.expireDuration;
@@ -1850,12 +1863,22 @@ async function publishListFor(listId, publishOptions, resultEl, button) {
 
     const responseText = await response.text();
     let result;
-    if (response.headers.get('content-type')?.includes('application/json')) {
-      result = JSON.parse(responseText);
+    try {
+      if (response.headers.get('content-type')?.includes('application/json')) {
+        result = JSON.parse(responseText);
+      }
+    } catch (e) {
+      console.error('解析響應失敗:', e, '響應內容:', responseText);
     }
 
     if (!response.ok) {
       const message = result?.error || responseText || '分享失敗';
+      console.error('發布失敗:', {
+        status: response.status,
+        statusText: response.statusText,
+        error: message,
+        payload: payload,
+      });
       throw new Error(message);
     }
 
@@ -2226,7 +2249,9 @@ function renderUngroupedTabs(listId, tabs, isCurrentList, startIndex = 0, includ
   container.className = 'tabs-container ungrouped-tabs';
   
   tabs.forEach((tab, index) => {
-    const item = renderTabInGroup(listId, null, tab, startIndex + index, isCurrentList);
+    // 判斷是否為最後一個分頁（如果沒有 tailSlot，則最後一個就是最後一個；如果有 tailSlot，則倒數第二個是最後一個分頁）
+    const isLastTab = includeTailSlot ? (index === tabs.length - 1) : (index === tabs.length - 1);
+    const item = renderTabInGroup(listId, null, tab, startIndex + index, isCurrentList, isLastTab);
     container.appendChild(item);
   });
 
@@ -2386,7 +2411,9 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
   });
 
   sortedTabs.forEach((tab, tabIndex) => {
-    const tabElement = renderTabInGroup(listId, group.id, tab, tabIndex, isCurrentList);
+    // 判斷是否為群組中的最後一個分頁
+    const isLastTab = tabIndex === sortedTabs.length - 1;
+    const tabElement = renderTabInGroup(listId, group.id, tab, tabIndex, isCurrentList, isLastTab);
     tabsContainer.appendChild(tabElement);
   });
 
@@ -2427,9 +2454,15 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
   return groupDiv;
 }
 
-function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList) {
+function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList, isLastTab = false) {
   const item = document.createElement('li');
   item.dataset.dragType = 'tab';
+  
+  // 如果是最後一個分頁，添加 class 來移除分隔線
+  if (isLastTab) {
+    item.classList.add('tab-item--last');
+  }
+  
   if (isPageView) {
     item.draggable = true;
     item.dataset.tabUrl = tab.url;
@@ -2462,7 +2495,16 @@ function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList) {
   const titleRow = document.createElement('div');
   titleRow.className = 'tab-title-row';
 
-  // 只在未分組分頁顯示釘選按鈕
+  // 將分頁名稱改成超連結
+  const title = document.createElement('a');
+  title.className = 'tab-title';
+  title.href = tab.url || '#';
+  title.target = '_blank';
+  title.rel = 'noreferrer';
+  title.textContent = `${tabIndex + 1}. ${tab.title || '未命名分頁'}`;
+  titleRow.appendChild(title);
+
+  // 只在未分組分頁顯示釘選按鈕（移到複製按鈕左邊）
   if (isPageView && (groupId === null || groupId === 'ungrouped')) {
     const pinButton = document.createElement('button');
     pinButton.type = 'button';
@@ -2486,15 +2528,6 @@ function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList) {
     });
     titleRow.appendChild(pinButton);
   }
-
-  // 將分頁名稱改成超連結
-  const title = document.createElement('a');
-  title.className = 'tab-title';
-  title.href = tab.url || '#';
-  title.target = '_blank';
-  title.rel = 'noreferrer';
-  title.textContent = `${tabIndex + 1}. ${tab.title || '未命名分頁'}`;
-  titleRow.appendChild(title);
   
   // 複製按鈕
   const copyButton = document.createElement('button');
@@ -2737,7 +2770,16 @@ function renderTabsForList(list, isCurrentList = false) {
     const titleRow = document.createElement('div');
     titleRow.className = 'tab-title-row';
 
-    // 只在未分組分頁顯示釘選按鈕（此函數處理的是舊格式，所有分頁都是未分組的）
+    // 將分頁名稱改成超連結
+    const title = document.createElement('a');
+    title.className = 'tab-title';
+    title.href = tab.url || '#';
+    title.target = '_blank';
+    title.rel = 'noreferrer';
+    title.textContent = `${index + 1}. ${tab.title || '未命名分頁'}`;
+    titleRow.appendChild(title);
+
+    // 只在未分組分頁顯示釘選按鈕（此函數處理的是舊格式，所有分頁都是未分組的，移到複製按鈕左邊）
     if (isPageView) {
       const pinButton = document.createElement('button');
       pinButton.type = 'button';
@@ -2758,15 +2800,6 @@ function renderTabsForList(list, isCurrentList = false) {
       });
       titleRow.appendChild(pinButton);
     }
-
-    // 將分頁名稱改成超連結
-    const title = document.createElement('a');
-    title.className = 'tab-title';
-    title.href = tab.url || '#';
-    title.target = '_blank';
-    title.rel = 'noreferrer';
-    title.textContent = `${index + 1}. ${tab.title || '未命名分頁'}`;
-    titleRow.appendChild(title);
     
     // 複製按鈕
     const copyButton = document.createElement('button');
@@ -3644,7 +3677,7 @@ function createRemoveDuplicatesButton(list, listSection) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'remove-duplicates-button';
-  button.textContent = '移除重複項目';
+  button.textContent = '移除重複';
   button.title = '檢查並移除與其他清單重複的分頁';
 
   button.addEventListener('click', (event) => {
@@ -4922,7 +4955,6 @@ function renderAllLists() {
     }
     
     const nameContainer = createEditableListName(list.id, list.name, isCurrentList);
-    listSection.appendChild(nameContainer);
     
     const actionsContainer = document.createElement('div');
     actionsContainer.className = 'list-actions';
@@ -4934,7 +4966,10 @@ function renderAllLists() {
     }
     // 「開啟清單」按鈕在 popup 和 HTML 頁面中都顯示
     actionsContainer.appendChild(createOpenListControl(list));
-    listSection.appendChild(actionsContainer);
+    
+    // 將按鈕容器添加到名稱容器中
+    nameContainer.appendChild(actionsContainer);
+    listSection.appendChild(nameContainer);
 
     const addEntryWrapper = createAddEntryButton(listSection, list);
     listSection.appendChild(addEntryWrapper);

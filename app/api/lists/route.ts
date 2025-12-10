@@ -286,6 +286,34 @@ export async function POST(request: NextRequest) {
     } as CreateListResponse);
   } catch (error: any) {
     console.error('創建清單錯誤:', error);
+    console.error('錯誤詳情:', {
+      name: error?.name,
+      message: error?.message,
+      code: error?.code,
+      stack: error?.stack,
+    });
+
+    // 處理 MongoDB 認證錯誤
+    if (error?.message?.includes('authentication failed') || error?.message?.includes('bad auth')) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: '資料庫認證失敗，請檢查環境變數設定',
+        } as CreateListResponse,
+        { status: 500 }
+      );
+    }
+
+    // 處理 MongoDB 連接錯誤
+    if (error?.name === 'MongoServerError' || error?.code === 'ECONNREFUSED') {
+      return NextResponse.json(
+        {
+          success: false,
+          error: '無法連接到資料庫，請稍後再試',
+        } as CreateListResponse,
+        { status: 500 }
+      );
+    }
 
     // 處理 MongoDB 唯一性錯誤
     if (error.code === 11000) {
@@ -315,7 +343,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        error: '創建清單失敗，請稍後再試',
+        error: error?.message || '創建清單失敗，請稍後再試',
       } as CreateListResponse,
       { status: 500 }
     );
