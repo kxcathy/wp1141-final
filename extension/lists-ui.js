@@ -2104,14 +2104,23 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
     deleteButton.title = '刪除群組';
     deleteButton.addEventListener('click', async (e) => {
       e.stopPropagation();
-      if (confirm('確定要刪除此群組？此操作將移除群組內所有分頁資料。')) {
-        try {
-          await deleteGroup(listId, group.id);
-        } catch (error) {
-          console.error('刪除群組失敗:', error);
-          statusEl.textContent = '無法刪除群組';
+      
+      // 找到群組標題元素作為對話框容器
+      const groupHeader = e.target.closest('.group-header');
+      const container = groupHeader || groupSection;
+      
+      showConfirmationDialog(
+        container,
+        '確定要刪除此群組？此操作將移除群組內所有分頁資料。',
+        async () => {
+          try {
+            await deleteGroup(listId, group.id);
+          } catch (error) {
+            console.error('刪除群組失敗:', error);
+            statusEl.textContent = '無法刪除群組';
+          }
         }
-      }
+      );
     });
     groupHeader.appendChild(deleteButton);
   }
@@ -2937,47 +2946,18 @@ async function deleteSharedListFromDatabase(randomId) {
 }
 
 function showDeleteSharedConfirmation(listSection, listId, randomId, onConfirm, onCancel) {
-  const firstConfirmation = listSection.querySelector('.delete-confirmation');
-  if (firstConfirmation) {
-    firstConfirmation.remove();
-  }
-
-  if (listSection.querySelector('.delete-shared-confirmation')) return;
-
-  const confirmation = document.createElement('div');
-  confirmation.className = 'delete-confirmation delete-shared-confirmation';
-
-  const prompt = document.createElement('p');
-  prompt.textContent = '此清單已被分享，是否要刪除被分享的版本？刪除後其他人將無法再存取此分享清單。';
-
-  const actions = document.createElement('div');
-  actions.className = 'delete-confirmation-actions';
-
-  const yesBtn = document.createElement('button');
-  yesBtn.type = 'button';
-  yesBtn.className = 'confirm-delete-button';
-  yesBtn.textContent = '是';
-
-  const noBtn = document.createElement('button');
-  noBtn.type = 'button';
-  noBtn.className = 'cancel-delete-button';
-  noBtn.textContent = '否';
-
-  yesBtn.addEventListener('click', async () => {
-    confirmation.remove();
-    await onConfirm(listId, randomId);
-  });
-
-  noBtn.addEventListener('click', async () => {
-    confirmation.remove();
-    await onCancel(listId);
-  });
-
-  actions.appendChild(yesBtn);
-  actions.appendChild(noBtn);
-  confirmation.appendChild(prompt);
-  confirmation.appendChild(actions);
-  listSection.appendChild(confirmation);
+  showConfirmationDialog(
+    listSection,
+    '此清單已被分享，是否要刪除被分享的版本？刪除後其他人將無法再存取此分享清單。',
+    async () => {
+      await onConfirm(listId, randomId);
+    },
+    async () => {
+      await onCancel(listId);
+    },
+    '是',
+    '否'
+  );
 }
 
 async function deleteLocalList(listId) {
@@ -3028,14 +3008,24 @@ async function executeListDeletion(listId, listSection) {
   }
 
   if (!listSection) {
-    const shouldDeleteShared = confirm(
-      '此清單已被分享，是否要刪除被分享的版本？刪除後其他人將無法再存取此分享清單。'
-    );
-    if (shouldDeleteShared) {
-      await handleDeleteWithSharedList(listId, randomId);
-    } else {
-      await handleDeleteWithoutSharedList(listId);
-    }
+    // 如果找不到 listSection，使用 body 作為容器（fallback）
+    const container = document.body;
+    await new Promise((resolve) => {
+      showConfirmationDialog(
+        container,
+        '此清單已被分享，是否要刪除被分享的版本？刪除後其他人將無法再存取此分享清單。',
+        async () => {
+          await handleDeleteWithSharedList(listId, randomId);
+          resolve();
+        },
+        async () => {
+          await handleDeleteWithoutSharedList(listId);
+          resolve();
+        },
+        '是',
+        '否'
+      );
+    });
     return;
   }
 
@@ -3053,13 +3043,27 @@ async function handleDeleteWithSharedList(listId, randomId) {
   const deleteResult = await deleteSharedListFromDatabase(randomId);
 
   if (!deleteResult.success) {
-    const shouldContinue = confirm(
-      `無法刪除分享清單：${deleteResult.error}\n\n是否仍要刪除本地清單？`
-    );
-    if (!shouldContinue) {
-      statusEl.textContent = '已取消刪除';
-      return;
-    }
+    // 找到 listSection 作為容器，如果找不到則使用 body
+    const listSection = document.querySelector(`.list-section[data-list-id="${listId}"]`);
+    const container = listSection || document.body;
+    
+    await new Promise((resolve) => {
+      showConfirmationDialog(
+        container,
+        `無法刪除分享清單：${deleteResult.error}\n\n是否仍要刪除本地清單？`,
+        async () => {
+          await deleteLocalList(listId);
+          resolve();
+        },
+        () => {
+          statusEl.textContent = '已取消刪除';
+          resolve();
+        },
+        '是',
+        '否'
+      );
+    });
+    return;
   } else {
     statusEl.textContent = `已刪除分享清單（${deleteResult.deletedCount} 個版本）`;
   }
@@ -3071,13 +3075,28 @@ async function handleDeleteWithoutSharedList(listId) {
   await deleteLocalList(listId);
 }
 
-function showDeleteConfirmation(listSection, listId) {
-  if (listSection.querySelector('.delete-confirmation')) return;
+/**
+ * 顯示通用的確認對話框
+ * @param {HTMLElement} container - 要附加對話框的容器元素
+ * @param {string} message - 確認訊息
+ * @param {Function} onConfirm - 確認時的回調函數
+ * @param {Function} onCancel - 取消時的回調函數（可選）
+ * @param {string} confirmText - 確認按鈕文字（預設：'確定'）
+ * @param {string} cancelText - 取消按鈕文字（預設：'取消'）
+ * @returns {HTMLElement} 對話框元素
+ */
+function showConfirmationDialog(container, message, onConfirm, onCancel = null, confirmText = '確定', cancelText = '取消') {
+  // 移除現有的確認對話框
+  const existing = container.querySelector('.delete-confirmation');
+  if (existing) {
+    existing.remove();
+  }
+
   const confirmation = document.createElement('div');
   confirmation.className = 'delete-confirmation';
 
   const prompt = document.createElement('p');
-  prompt.textContent = '確定要刪除此清單？此操作將移除所有分頁資料。';
+  prompt.textContent = message;
 
   const actions = document.createElement('div');
   actions.className = 'delete-confirmation-actions';
@@ -3085,24 +3104,44 @@ function showDeleteConfirmation(listSection, listId) {
   const confirmBtn = document.createElement('button');
   confirmBtn.type = 'button';
   confirmBtn.className = 'confirm-delete-button';
-  confirmBtn.textContent = '確定';
+  confirmBtn.textContent = confirmText;
 
   const cancelBtn = document.createElement('button');
   cancelBtn.type = 'button';
   cancelBtn.className = 'cancel-delete-button';
-  cancelBtn.textContent = '取消';
+  cancelBtn.textContent = cancelText;
 
   confirmBtn.addEventListener('click', async () => {
     confirmation.remove();
-    await executeListDeletion(listId, listSection);
+    if (onConfirm) {
+      await onConfirm();
+    }
   });
-  cancelBtn.addEventListener('click', () => confirmation.remove());
+
+  cancelBtn.addEventListener('click', () => {
+    confirmation.remove();
+    if (onCancel) {
+      onCancel();
+    }
+  });
 
   actions.appendChild(confirmBtn);
   actions.appendChild(cancelBtn);
   confirmation.appendChild(prompt);
   confirmation.appendChild(actions);
-  listSection.appendChild(confirmation);
+  container.appendChild(confirmation);
+
+  return confirmation;
+}
+
+function showDeleteConfirmation(listSection, listId) {
+  showConfirmationDialog(
+    listSection,
+    '確定要刪除此清單？此操作將移除所有分頁資料。',
+    async () => {
+      await executeListDeletion(listId, listSection);
+    }
+  );
 }
 
 function createOpenGroupControl(list, group) {
@@ -4133,7 +4172,10 @@ async function openUrlsInNewWindowWithGroups(urlsWithGroups) {
   
   const groupIdToChromeGroupId = new Map();
   
-  for (const [groupId, groupInfo] of groupMap) {
+  // 按順序創建群組，每個群組之間添加延遲以避免競態條件（特別是當有多個相同名稱/顏色的群組時）
+  const groupEntries = Array.from(groupMap.entries());
+  for (let i = 0; i < groupEntries.length; i++) {
+    const [groupId, groupInfo] = groupEntries[i];
     if (groupInfo.tabIds.length === 0) continue;
     
     try {
@@ -4168,6 +4210,7 @@ async function openUrlsInNewWindowWithGroups(urlsWithGroups) {
         });
       });
       
+      // 等待群組創建完成後再更新（避免競態條件，特別是當有多個相同名稱/顏色的群組時）
       await new Promise((resolve) => setTimeout(resolve, 300));
       
       groupIdToChromeGroupId.set(groupId, {
@@ -4183,6 +4226,11 @@ async function openUrlsInNewWindowWithGroups(urlsWithGroups) {
           color: groupInfo.color
         }, resolve);
       });
+
+      // 如果不是最後一個群組，添加額外延遲以確保 Chrome API 完全處理完成
+      if (i < groupEntries.length - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
       
     } catch (error) {
       console.error(`Failed to create group ${groupId}:`, error);
@@ -4291,7 +4339,10 @@ async function appendUrlsToCurrentWindowWithGroups(urlsWithGroups) {
           }
         });
 
-        for (const [groupId, groupInfo] of groupMap) {
+        // 按順序創建群組，每個群組之間添加延遲以避免競態條件（特別是當有多個相同名稱/顏色的群組時）
+        const groupEntries = Array.from(groupMap.entries());
+        for (let i = 0; i < groupEntries.length; i++) {
+          const [groupId, groupInfo] = groupEntries[i];
           if (groupInfo.tabIds.length > 0) {
             try {
               const chromeGroupId = await new Promise((groupResolve, groupReject) => {
@@ -4305,14 +4356,22 @@ async function appendUrlsToCurrentWindowWithGroups(urlsWithGroups) {
                 });
               });
 
+              // 等待群組創建完成後再更新（避免競態條件，特別是當有多個相同名稱/顏色的群組時）
+              await new Promise((resolve) => setTimeout(resolve, 300));
+
               await new Promise((updateResolve) => {
                 chrome.tabGroups.update(chromeGroupId, {
                   title: groupInfo.name,
                   color: groupInfo.color
                 }, updateResolve);
               });
-  } catch (error) {
-              console.error('建立群組失敗:', error);
+
+              // 如果不是最後一個群組，添加額外延遲以確保 Chrome API 完全處理完成
+              if (i < groupEntries.length - 1) {
+                await new Promise((resolve) => setTimeout(resolve, 200));
+              }
+            } catch (error) {
+              console.error(`建立群組失敗 (groupId: ${groupId}):`, error);
             }
           }
         }
@@ -5211,18 +5270,18 @@ function showOverwriteParentListDialog(parentListName) {
     // 找到 captureButton 的父元素作為容器
     const container = captureButton?.parentElement || document.body;
     
-    // 檢查是否已有對話框
-    const existingDialog = container.querySelector('.overwrite-parent-list-confirmation');
-    if (existingDialog) {
-      existingDialog.remove();
+    // 創建帶有 HTML 的提示訊息
+    const promptElement = document.createElement('p');
+    promptElement.innerHTML = `是否要覆蓋父清單：<strong>${parentListName}</strong>？`;
+    
+    // 移除現有的確認對話框
+    const existing = container.querySelector('.delete-confirmation');
+    if (existing) {
+      existing.remove();
     }
 
-    // 創建對話框（使用與 showDeleteConfirmation 相同的結構和樣式）
     const confirmation = document.createElement('div');
     confirmation.className = 'delete-confirmation overwrite-parent-list-confirmation';
-
-    const prompt = document.createElement('p');
-    prompt.innerHTML = `是否要覆蓋父清單：<strong>${parentListName}</strong>？`;
 
     const actions = document.createElement('div');
     actions.className = 'delete-confirmation-actions';
@@ -5249,7 +5308,7 @@ function showOverwriteParentListDialog(parentListName) {
 
     actions.appendChild(yesBtn);
     actions.appendChild(noBtn);
-    confirmation.appendChild(prompt);
+    confirmation.appendChild(promptElement);
     confirmation.appendChild(actions);
     container.appendChild(confirmation);
   });
