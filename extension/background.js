@@ -381,6 +381,92 @@ chrome.runtime.onInstalled.addListener(() => {
 // 如果 extension 已經安裝，直接註冊選單
 setupContextMenu();
 
+// 處理右鍵選單點擊事件（必須在頂層，不能放在 onMessage 內部）
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId === 'add-to-stash') {
+    try {
+      // 確保狀態已初始化
+      await ensureState();
+      
+      const linkUrl = info.linkUrl;
+      
+      if (!linkUrl) {
+        console.error('無法取得連結 URL');
+        return;
+      }
+
+      // 優先順序：linkText（連結文字） > selectionText（選中文字） > 從 URL 提取標題 > '未命名連結'
+      // 注意：不應該使用 tab.title（當前頁面標題），因為那會是搜尋頁面的標題，而不是連結本身的標題
+      let title = info.linkText;
+      
+      if (!title || title.trim() === '') {
+        // 如果連結文字為空，先嘗試使用選中的文字
+        if (info.selectionText && info.selectionText.trim() !== '') {
+          title = info.selectionText;
+        } else {
+          // 如果選中文字也沒有，嘗試從 URL 中提取有意義的標題
+          try {
+            const urlObj = new URL(linkUrl);
+            // 嘗試使用路徑的最後一部分作為標題
+            const pathParts = urlObj.pathname.split('/').filter(p => p);
+            if (pathParts.length > 0) {
+              // 使用最後一個路徑段，並解碼 URL 編碼
+              const lastPart = decodeURIComponent(pathParts[pathParts.length - 1]);
+              // 移除常見的檔案擴展名
+              title = lastPart.replace(/\.(html|htm|php|asp|aspx|jsp)$/i, '');
+              // 如果標題太長，截斷
+              if (title.length > 50) {
+                title = title.substring(0, 50) + '...';
+              }
+            } else {
+              // 如果沒有路徑，使用域名
+              title = urlObj.hostname.replace(/^www\./, '');
+            }
+          } catch (e) {
+            // URL 解析失敗，使用預設值
+            title = '未命名連結';
+          }
+        }
+      }
+
+      // 使用現有的 add-to-stash 訊息處理邏輯
+      const stashList = ensureStashList();
+      
+      // 確保 ungroupedTabs 存在
+      if (!stashList.ungroupedTabs) {
+        stashList.ungroupedTabs = [];
+      }
+      
+      // 檢查是否已存在相同 URL
+      const existingIndex = stashList.ungroupedTabs.findIndex((t) => t.url === linkUrl);
+      if (existingIndex !== -1) {
+        // 如果已存在，更新標題（使用新的標題邏輯）
+        stashList.ungroupedTabs[existingIndex].title = title || stashList.ungroupedTabs[existingIndex].title;
+        await saveState();
+        await updateStashBadge();
+        console.log('已更新暫存清單中的項目:', title);
+        return;
+      }
+
+      // 新增新項目
+      const newTab = {
+        id: generateListId(),
+        title: title,
+        url: linkUrl,
+        pinned: false,
+        note: ''
+      };
+
+      stashList.ungroupedTabs.push(newTab);
+      await saveState();
+      await updateStashBadge();
+      console.log('已加入暫存清單:', title);
+    } catch (error) {
+      console.error('處理右鍵選單點擊失敗:', error);
+    }
+  }
+});
+
 function findTabInList(list, url) {
   // Check groups first
   for (const group of list.groups || []) {
