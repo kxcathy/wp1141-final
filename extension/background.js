@@ -6,6 +6,50 @@ let currentListId = null;
 // 暫存清單的特殊 ID
 const STASH_LIST_ID = '__stash__';
 
+// ============================================================================
+// 父清單追蹤機制 (Parent List Tracking)
+// ============================================================================
+
+// 1. 活躍視窗映射 (記憶體) - 快速查詢當前視窗對應的清單 ID
+// Key: WindowId (number), Value: ListId (string)
+let windowToListMapping = new Map();
+
+async function loadWindowToListMapping() {
+  try {
+    const result = await chrome.storage.local.get('windowToListMapping');
+    if (result.windowToListMapping) {
+      // 將 Object 轉換回 Map，並確保 key 是 number
+      windowToListMapping = new Map(
+        Object.entries(result.windowToListMapping).map(([k, v]) => [Number(k), v])
+      );
+    }
+  } catch (error) {
+    console.error('[ParentTracking] 載入活躍視窗映射失敗:', error);
+  }
+}
+
+// 儲存活躍視窗映射
+async function saveWindowToListMapping() {
+  try {
+    // Map 轉 Object 以便儲存
+    const obj = Object.fromEntries(windowToListMapping);
+    await chrome.storage.local.set({ windowToListMapping: obj });
+  } catch (error) {
+    console.error('[ParentTracking] 儲存活躍視窗映射失敗:', error);
+  }
+}
+
+// 2. 視窗 URL 快取 (記憶體) - 即時保存有父清單視窗的 URL 列表
+// Key: WindowId (number), Value: Array<NormalizedUrl(string)>
+let windowUrlCache = new Map();
+
+// 3. 視窗指紋映射 (需持久化至 chrome.storage.local)
+// Key: Fingerprint(string), Value: ListId(string)
+let windowFingerprintMapping = {};
+
+// Debounce 計時器 Map (用於 updateWindowCache)
+const windowCacheDebounceTimers = new Map();
+
 // URL 標準化：統一格式以便比較
 function normalizeUrl(url) {
   if (!url) return '';
@@ -169,6 +213,152 @@ const stateInitialization = loadState().then(async (state) => {
 });
 
 const ensureState = () => stateInitialization;
+
+// ============================================================================
+// 父清單追蹤機制 - 輔助函式
+// ============================================================================
+
+/**
+ * 產生視窗指紋（基於 tab URLs）
+ * @param {Array<string>} urls - 已標準化的 URL 陣列
+ * @returns {string} - 指紋字串
+ */
+function generateWindowFingerprint(urls) {
+  if (!urls || urls.length === 0) return '';
+  
+  // 過濾系統頁面
+  const filteredUrls = urls.filter(url => {
+    if (!url) return false;
+    const lowerUrl = url.toLowerCase();
+    return !lowerUrl.startsWith('chrome://') &&
+           !lowerUrl.startsWith('edge://') &&
+           !lowerUrl.startsWith('about:blank') &&
+           !lowerUrl.startsWith('chrome-extension://') &&
+           !lowerUrl.startsWith('moz-extension://');
+  });
+  
+  // 排序以確保順序無關性
+  const sortedUrls = [...filteredUrls].sort();
+  
+  // 組合為字串（使用 | 分隔符）
+  return sortedUrls.join('|');
+}
+
+/**
+ * 更新視窗 URL 快取（含 debounce）
+ * @param {number} windowId - 視窗 ID
+ */
+function updateWindowCache(windowId) {
+  // 清除現有的 debounce 計時器
+  const existingTimer = windowCacheDebounceTimers.get(windowId);
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+  }
+  
+  // 設定新的 debounce 計時器（500ms）
+  const timer = setTimeout(async () => {
+    try {
+      const tabs = await chrome.tabs.query({ windowId });
+      
+      // 處理 URL (Filter + Normalize)
+      const urls = tabs
+        .map(tab => tab.url)
+        .filter(url => url) // 過濾空值
+        .map(url => normalizeUrl(url));
+      
+      // 存入快取
+      windowUrlCache.set(windowId, urls);
+      
+      // 清除計時器
+      windowCacheDebounceTimers.delete(windowId);
+    } catch (error) {
+      console.error('更新視窗 URL 快取失敗:', error);
+      windowCacheDebounceTimers.delete(windowId);
+    }
+  }, 500);
+  
+  windowCacheDebounceTimers.set(windowId, timer);
+}
+
+/**
+ * 載入視窗指紋映射
+ */
+async function loadWindowMapping() {
+  try {
+    const result = await chrome.storage.local.get('windowFingerprintMapping');
+    if (result.windowFingerprintMapping) {
+      windowFingerprintMapping = result.windowFingerprintMapping;
+    }
+  } catch (error) {
+    console.error('載入視窗指紋映射失敗:', error);
+    windowFingerprintMapping = {};
+  }
+}
+
+/**
+ * 儲存視窗指紋映射
+ */
+async function saveWindowMapping() {
+  try {
+    await chrome.storage.local.set({ windowFingerprintMapping });
+  } catch (error) {
+    console.error('儲存視窗指紋映射失敗:', error);
+  }
+}
+
+/**
+ * 恢復視窗對應關係（從指紋）
+ * @param {number} windowId - 視窗 ID
+ * @returns {Promise<string|null>} - 回傳 listId 或 null
+ */
+async function restoreWindowMapping(windowId) {
+  try {
+    // 確保指紋映射已載入
+    if (Object.keys(windowFingerprintMapping).length === 0) {
+      await loadWindowMapping();
+    }
+    
+    // 取得當前視窗的所有 tab
+    const tabs = await chrome.tabs.query({ windowId });
+    
+    // 處理 URL (Filter + Normalize)
+    const urls = tabs
+      .map(tab => tab.url)
+      .filter(url => url)
+      .map(url => normalizeUrl(url));
+    
+    // 產生指紋
+    const fingerprint = generateWindowFingerprint(urls);
+    
+    if (!fingerprint) {
+      return null;
+    }
+    
+    // 從 windowFingerprintMapping 查詢
+    const listId = windowFingerprintMapping[fingerprint];
+    
+    if (listId) {
+      // 恢復對應關係
+      windowToListMapping.set(windowId, listId);
+      await saveWindowToListMapping(); // 持久化恢復的對應關係
+      // 重建快取
+      windowUrlCache.set(windowId, urls);
+      return listId;
+    }
+    
+    return null;
+  } catch (error) {
+    console.error('[ParentTracking] 恢復視窗對應關係失敗:', error);
+    return null;
+  }
+}
+
+stateInitialization.then(async () => {
+  await Promise.all([
+    loadWindowMapping(),       // 載入指紋 (死掉的視窗)
+    loadWindowToListMapping()  // 載入 ID 映射 (活著的視窗)
+  ]);
+});
 
 // 註冊右鍵選單
 function setupContextMenu() {
@@ -1807,63 +1997,489 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     
     return true; // 保持訊息通道開啟以支援非同步回應
   }
+
+  // ============================================================================
+  // 父清單追蹤機制 - 訊息處理
+  // ============================================================================
+
+  // 註冊父清單
+  if (message?.type === 'register-parent-list') {
+    ensureState().then(async () => {
+      try {
+        const { windowId, listId } = message;
+        
+        if (!windowId || !listId) {
+          sendResponse({ status: 'error', message: '缺少必要參數' });
+          return;
+        }
+
+        // First-wins 原則
+        if (windowToListMapping.has(windowId)) {
+          sendResponse({ status: 'ok' });
+          return;
+        }
+
+        // 寫入 Mapping 並儲存
+        windowToListMapping.set(windowId, listId);
+        await saveWindowToListMapping(); // <--- 關鍵新增：持久化
+        
+        // 立即執行 updateWindowCache
+        updateWindowCache(windowId);
+
+        sendResponse({ status: 'ok' });
+      } catch (error) {
+        console.error('註冊父清單失敗:', error);
+        sendResponse({ status: 'error', message: '註冊父清單失敗' });
+      }
+    });
+    return true;
+  }
+
+  // 查詢父清單
+  if (message?.type === 'get-parent-list') {
+    ensureState().then(async () => {
+      try {
+        let windowId = message.windowId;
+        
+        // 如果沒有提供 windowId，取得當前視窗
+        if (!windowId) {
+          try {
+            const win = await chrome.windows.getCurrent({ populate: false });
+            windowId = win?.id;
+          } catch (error) {
+            console.error('取得當前視窗失敗:', error);
+            sendResponse({ status: 'ok', listId: null, listName: null });
+        return;
+          }
+        }
+
+        if (!windowId) {
+          sendResponse({ status: 'ok', listId: null, listName: null });
+          return;
+        }
+
+        // 確保 Mapping 已載入 (防止 SW 重啟後 Mapping 為空)
+        if (windowToListMapping.size === 0) {
+            await loadWindowToListMapping();
+        }
+
+        // Step 1: 查 windowToListMapping
+        let listId = windowToListMapping.get(windowId);
+        
+        // Step 2: 如果沒找到，嘗試從指紋恢復
+        if (!listId) {
+          // 確保指紋映射已載入
+          if (Object.keys(windowFingerprintMapping).length === 0) {
+            await loadWindowMapping();
+          }
+          listId = await restoreWindowMapping(windowId);
+        }
+
+        // 如果有找到，取得清單名稱
+        let listName = null;
+        if (listId) {
+          const list = lists.find((l) => l.id === listId);
+          if (list) {
+            listName = list.name || '未命名清單';
+          } else {
+            console.log('[ParentTracking] 查無此清單 ID (可能已被刪除)');
+            // 清單已被刪除，清理對應關係
+            windowToListMapping.delete(windowId);
+            await saveWindowToListMapping(); // <--- 關鍵新增
+            windowUrlCache.delete(windowId);
+            listId = null;
+          }
+        }
+
+        sendResponse({ status: 'ok', listId, listName });
+      } catch (error) {
+        console.error('查詢父清單失敗:', error);
+        sendResponse({ status: 'ok', listId: null, listName: null });
+      }
+    });
+    return true;
+  }
+
+  // 清除父清單映射
+  if (message?.type === 'clear-parent-list') {
+    ensureState().then(async () => {
+      try {
+        let windowId = message.windowId;
+        
+        // 如果沒有提供 windowId，取得當前視窗
+        if (!windowId) {
+          try {
+            const win = await chrome.windows.getCurrent({ populate: false });
+            windowId = win?.id;
+          } catch (error) {
+            console.error('取得當前視窗失敗:', error);
+            sendResponse({ status: 'error', message: '無法取得當前視窗' });
+            return;
+          }
+        }
+
+        if (!windowId) {
+          sendResponse({ status: 'error', message: '缺少 windowId' });
+          return;
+        }
+
+        // 確保 Mapping 已載入
+        if (windowToListMapping.size === 0) {
+          await loadWindowToListMapping();
+        }
+
+        // 清除映射和快取
+        if (windowToListMapping.has(windowId)) {
+          windowToListMapping.delete(windowId);
+          await saveWindowToListMapping();
+        }
+        windowUrlCache.delete(windowId);
+
+        sendResponse({ status: 'ok' });
+      } catch (error) {
+        console.error('清除父清單映射失敗:', error);
+        sendResponse({ status: 'error', message: '清除父清單映射失敗' });
+      }
+    });
+    return true;
+  }
+
+  // 覆蓋父清單
+  if (message?.type === 'update-parent-list') {
+    ensureState().then(async () => {
+      try {
+        let windowId = message.windowId;
+        const { listId } = message;
+
+        if (!listId) {
+          sendResponse({ status: 'error', message: '缺少必要參數' });
+        return;
+      }
+
+        // 如果沒有提供 windowId，取得當前視窗
+        if (!windowId) {
+          try {
+            const win = await chrome.windows.getCurrent({ populate: false });
+            windowId = win?.id;
+          } catch (error) {
+            console.error('取得當前視窗失敗:', error);
+            sendResponse({ status: 'error', message: '無法取得當前視窗' });
+            return;
+          }
+        }
+
+        // 找到要覆蓋的清單
+        const listIndex = lists.findIndex((l) => l.id === listId);
+        if (listIndex === -1) {
+          sendResponse({ status: 'error', message: '找不到該清單' });
+          return;
+        }
+
+        // 取得當前視窗的所有分頁（類似 create-new-list 的邏輯）
+        const tabs = await chrome.tabs.query({ windowId });
+        const tabGroups = await chrome.tabGroups.query({ windowId: tabs[0]?.windowId });
+
+        // Create a map of groupId -> group info
+        const groupMap = new Map();
+        tabGroups.forEach((group) => {
+          groupMap.set(group.id, {
+            id: group.id,
+            name: group.title || '未命名群組',
+            color: group.color || 'grey'
+          });
+        });
+
+        // 按照分頁在視窗中的順序排序
+        const sortedTabs = [...tabs].sort((a, b) => (a.index || 0) - (b.index || 0));
+
+        // Organize tabs into groups
+        const groupsMap = new Map();
+        const ungroupedTabs = [];
+        
+        // 記錄每個群組第一次出現的位置
+        const groupFirstAppearance = new Map();
+        let ungroupedCount = 0;
+
+        sortedTabs.forEach((tab) => {
+          if (!tab.url) return;
+
+          const normalizedUrl = normalizeUrl(tab.url);
+          const tabData = {
+            title: tab.title || '未命名分頁',
+            url: normalizedUrl,
+            note: '',
+            pinned: Boolean(tab.pinned)
+          };
+
+          if (tab.groupId !== chrome.tabs.TAB_GROUP_ID_NONE && groupMap.has(tab.groupId)) {
+            const groupInfo = groupMap.get(tab.groupId);
+            if (!groupsMap.has(tab.groupId)) {
+              groupsMap.set(tab.groupId, {
+        id: generateListId(),
+                chromeGroupId: tab.groupId,
+                name: groupInfo.name,
+                color: groupInfo.color,
+                tabs: [],
+        pinned: false,
+                _insertAfterUngroupedIndex: ungroupedCount
+              });
+              groupFirstAppearance.set(tab.groupId, ungroupedCount);
+            }
+            groupsMap.get(tab.groupId).tabs.push(tabData);
+          } else {
+            ungroupedTabs.push(tabData);
+            ungroupedCount++;
+          }
+        });
+
+        // 轉換為陣列並設置 _insertAfterUngroupedIndex
+        const groups = Array.from(groupsMap.values()).map((group) => ({
+          ...group,
+          _insertAfterUngroupedIndex: groupFirstAppearance.get(group.chromeGroupId)
+        }));
+
+        // 用新的分頁資料覆蓋該清單（保留原 ID、名稱、createdAt、sharedInfo 等屬性）
+        const originalList = lists[listIndex];
+        lists[listIndex] = {
+          ...originalList,
+          groups,
+          ungroupedTabs
+        };
+
+        await saveState();
+
+        sendResponse({ status: 'ok', list: lists[listIndex] });
+      } catch (error) {
+        console.error('覆蓋父清單失敗:', error);
+        sendResponse({ status: 'error', message: '覆蓋父清單失敗' });
+      }
+    });
+    return true;
+  }
 });
 
-// 處理右鍵選單點擊事件
-chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === 'add-to-stash') {
-    // 確保狀態已初始化
-    ensureState().then(() => {
-      const linkUrl = info.linkUrl;
-      const linkText = info.linkText || info.selectionText || '';
-      
-      if (!linkUrl) {
-        console.error('無法取得連結 URL');
-        return;
+// ============================================================================
+// 父清單追蹤機制 - 事件監聽
+// ============================================================================
+
+// 監聽 tabs 變更（僅針對有父清單的視窗）
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (tab.windowId && windowToListMapping.has(tab.windowId)) {
+    updateWindowCache(tab.windowId);
+  }
+  
+  // 備用機制：當 tab 載入完成時，檢查該視窗是否需要恢復父清單
+  // 這可以處理從歷史記錄重新開啟視窗的情況（windows.onCreated 可能不會觸發）
+  if (changeInfo.status === 'complete' && tab.windowId) {
+    // 只處理 normal 類型的視窗，且記憶體中沒有對應關係
+    chrome.windows.get(tab.windowId, (win) => {
+      if (win && win.type === 'normal' && !windowToListMapping.has(tab.windowId)) {
+        // 延遲執行，避免頻繁觸發
+        const timerKey = `restore_${tab.windowId}`;
+        if (windowCacheDebounceTimers.has(timerKey)) {
+          return; // 已經有恢復任務在排隊
+        }
+        
+        const timer = setTimeout(async () => {
+          windowCacheDebounceTimers.delete(timerKey);
+          // 檢查是否所有 tab 都已載入完成
+          try {
+            const tabs = await chrome.tabs.query({ windowId: tab.windowId });
+            const allLoaded = tabs.every(t => t.status === 'complete');
+            if (allLoaded && tabs.length > 0) {
+              await restoreWindowMapping(tab.windowId);
+            }
+          } catch (error) {
+            console.error('[ParentTracking] 備用恢復機制失敗:', error);
+          }
+        }, 2000); // 等待 2 秒，確保所有 tab 都有機會載入
+        
+        windowCacheDebounceTimers.set(timerKey, timer);
       }
-
-      // 使用現有的 add-to-stash 訊息處理邏輯
-      const stashList = ensureStashList();
-      
-      // 確保 ungroupedTabs 存在
-      if (!stashList.ungroupedTabs) {
-        stashList.ungroupedTabs = [];
-      }
-      
-      // 檢查是否已存在相同 URL
-      const existingIndex = stashList.ungroupedTabs.findIndex((t) => t.url === linkUrl);
-      if (existingIndex !== -1) {
-        // 如果已存在，更新標題
-        stashList.ungroupedTabs[existingIndex].title = linkText || stashList.ungroupedTabs[existingIndex].title;
-        saveState()
-          .then(async () => {
-            await updateStashBadge();
-          })
-          .catch((error) => {
-            console.error('Failed to persist update stash:', error);
-          });
-        return;
-      }
-
-      // 新增新項目
-      const newTab = {
-        id: generateListId(),
-        title: linkText || '未命名連結',
-        url: linkUrl,
-        pinned: false,
-        note: ''
-      };
-
-      stashList.ungroupedTabs.push(newTab);
-
-      saveState()
-        .then(async () => {
-          // 更新 badge 顯示暫存清單項目數量
-          await updateStashBadge();
-        })
-        .catch((error) => {
-          console.error('Failed to persist add to stash:', error);
-        });
     });
   }
+});
+
+chrome.tabs.onCreated.addListener((tab) => {
+  if (tab.windowId && windowToListMapping.has(tab.windowId)) {
+    updateWindowCache(tab.windowId);
+  }
+});
+
+chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
+  if (removeInfo.windowId && windowToListMapping.has(removeInfo.windowId)) {
+    updateWindowCache(removeInfo.windowId);
+  }
+});
+
+chrome.tabs.onDetached.addListener((tabId, detachInfo) => {
+  if (detachInfo.oldWindowId && windowToListMapping.has(detachInfo.oldWindowId)) {
+    updateWindowCache(detachInfo.oldWindowId);
+  }
+});
+
+chrome.tabs.onAttached.addListener((tabId, attachInfo) => {
+  if (attachInfo.newWindowId && windowToListMapping.has(attachInfo.newWindowId)) {
+    updateWindowCache(attachInfo.newWindowId);
+  }
+});
+
+// 視窗關閉處理
+chrome.windows.onRemoved.addListener(async (windowId) => {
+  // 檢查 windowId 是否在 Mapping 中
+  // 注意：這裡如果 SW 重啟，windowToListMapping 又是空的，可能導致無法存指紋
+  // 所以這裡也要確保載入
+  if (windowToListMapping.size === 0) await loadWindowToListMapping();
+
+  if (!windowToListMapping.has(windowId)) {
+    return;
+  }
+
+  const listId = windowToListMapping.get(windowId);
+  
+  // Critical: 不呼叫 tabs.query (會失敗)。直接讀取 windowUrlCache
+  const cachedUrls = windowUrlCache.get(windowId);
+  
+  if (cachedUrls && cachedUrls.length > 0) {
+    const fingerprint = generateWindowFingerprint(cachedUrls);
+    if (fingerprint) {
+      windowFingerprintMapping[fingerprint] = listId;
+      await saveWindowMapping();
+    }
+  }
+
+  // 清理記憶體
+  windowToListMapping.delete(windowId);
+  await saveWindowToListMapping(); // <--- 關鍵新增：同步刪除狀態
+  windowUrlCache.delete(windowId);
+  
+  // 清理 debounce 計時器
+  const timer = windowCacheDebounceTimers.get(windowId);
+  if (timer) {
+    clearTimeout(timer);
+    windowCacheDebounceTimers.delete(windowId);
+  }
+});
+
+// 視窗建立時自動恢復父清單（主要機制）
+chrome.windows.onCreated.addListener(async (win) => {
+  // 只處理 normal 類型的視窗（排除 popup、devtools 等）
+  if (win.type && win.type !== 'normal') {
+    return;
+  }
+  
+  // 等待 tab 載入完成（使用 tabs.onUpdated 監聽）
+  const windowId = win.id;
+  let tabsLoaded = false;
+  let loadedTabCount = 0;
+  let totalTabCount = 0;
+
+  // 先取得初始 tab 數量
+  try {
+    const initialTabs = await chrome.tabs.query({ windowId });
+    totalTabCount = initialTabs.length;
+    
+    if (totalTabCount === 0) {
+      return; // 沒有 tab，不需要恢復
+    }
+
+    // 檢查已載入的 tab
+    const loadedTabs = initialTabs.filter(tab => tab.status === 'complete');
+    loadedTabCount = loadedTabs.length;
+
+    if (loadedTabCount === totalTabCount && totalTabCount > 0) {
+      tabsLoaded = true;
+    }
+  } catch (error) {
+    console.error('取得視窗 tab 失敗:', error);
+    return;
+  }
+
+  // 如果已經全部載入完成，立即嘗試恢復
+  if (tabsLoaded) {
+    await restoreWindowMapping(windowId);
+    return;
+  }
+
+  // 監聽 tab 載入完成
+  const checkTabLoaded = async (tabId, changeInfo, tab) => {
+    if (!tab || tab.windowId !== windowId) return;
+    
+    // 只處理 status 變更為 complete 的情況
+    if (changeInfo.status === 'complete') {
+      // 檢查是否所有 tab 都已載入完成
+      try {
+        const currentTabs = await chrome.tabs.query({ windowId });
+        const currentLoadedTabs = currentTabs.filter(t => t.status === 'complete');
+        
+        if (currentLoadedTabs.length === currentTabs.length && currentTabs.length > 0) {
+          // 所有 tab 都已載入完成，移除監聽器並嘗試恢復
+          chrome.tabs.onUpdated.removeListener(checkTabLoaded);
+          clearInterval(checkInterval);
+          clearTimeout(timeoutTimer);
+          await restoreWindowMapping(windowId);
+        }
+      } catch (error) {
+        console.error('[ParentTracking] 檢查 tab 載入狀態失敗:', error);
+        chrome.tabs.onUpdated.removeListener(checkTabLoaded);
+      }
+    }
+  };
+
+  // 設定超時（5 秒後停止監聽，因為指紋匹配不需要所有 tab 都載入完成）
+  const timeoutTimer = setTimeout(() => {
+    chrome.tabs.onUpdated.removeListener(checkTabLoaded);
+    clearInterval(checkInterval);
+    // 即使超時，也嘗試恢復一次（指紋匹配不需要所有 tab 都載入完成）
+    restoreWindowMapping(windowId);
+  }, 5000);
+
+  // 開始監聽
+  chrome.tabs.onUpdated.addListener(checkTabLoaded);
+  
+  // 額外檢查：定期檢查 tab 載入狀態（作為備用機制）
+  let lastLoadedCount = loadedTabCount;
+  let stableCount = 0; // 進度停滯的次數
+  
+  const checkInterval = setInterval(async () => {
+    try {
+      const currentTabs = await chrome.tabs.query({ windowId });
+      const currentLoadedTabs = currentTabs.filter(t => t.status === 'complete');
+      const currentLoadedCount = currentLoadedTabs.length;
+      
+      // 檢查進度是否有變化
+      if (currentLoadedCount === lastLoadedCount) {
+        stableCount++;
+        
+        // 如果進度停滯 3 次（3秒），且至少有一些 tab 已載入，就嘗試恢復
+        // 因為某些 tab（如 chrome:// 頁面、PDF）可能永遠不會變成 complete
+        if (stableCount >= 3 && currentLoadedCount > 0) {
+          clearInterval(checkInterval);
+          clearTimeout(timeoutTimer);
+          chrome.tabs.onUpdated.removeListener(checkTabLoaded);
+          await restoreWindowMapping(windowId);
+          return;
+        }
+      } else {
+        stableCount = 0; // 進度有變化，重置計數
+        lastLoadedCount = currentLoadedCount;
+      }
+      
+      if (currentLoadedTabs.length === currentTabs.length && currentTabs.length > 0) {
+        // 所有 tab 都已載入完成
+        clearInterval(checkInterval);
+        clearTimeout(timeoutTimer);
+        chrome.tabs.onUpdated.removeListener(checkTabLoaded);
+        await restoreWindowMapping(windowId);
+      }
+    } catch (error) {
+      console.error('[ParentTracking] 定期檢查失敗:', error);
+      clearInterval(checkInterval);
+    }
+  }, 1000); // 每秒檢查一次
+  
+  // 5 秒後清除定期檢查（縮短超時時間，因為指紋匹配不需要所有 tab 都載入完成）
+  setTimeout(() => {
+    clearInterval(checkInterval);
+  }, 5000);
 });

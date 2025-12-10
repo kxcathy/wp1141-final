@@ -3902,29 +3902,67 @@ async function openListByMode(list, mode) {
   try {
     statusEl.textContent = '正在開啟清單…';
     if (mode === 'current') {
+      // 取得當前視窗 ID
+      const currentWindow = await new Promise((resolve, reject) => {
+        chrome.windows.getCurrent({ populate: false }, (win) => {
+          const err = chrome.runtime.lastError;
+          if (err || !win) {
+            reject(err || new Error('無法取得當前視窗'));
+            return;
+          }
+          resolve(win);
+        });
+      });
+
       await appendUrlsToCurrentWindowWithGroups(allUrls);
+      
+      // 註冊父清單
+      try {
+        await chrome.runtime.sendMessage({
+          type: 'register-parent-list',
+          windowId: currentWindow.id,
+          listId: list.id
+        });
+      } catch (error) {
+        console.error('註冊父清單失敗:', error);
+        // 不影響主要功能，只記錄錯誤
+      }
+      
       statusEl.textContent = '已將清單加入目前視窗';
     } else {
       const pageUrl = chrome.runtime.getURL(
         `page.html?autoOpenList=${encodeURIComponent(list.id)}`
       );
-      await new Promise((resolve, reject) => {
+
+      const win = await new Promise((resolve, reject) => {
         chrome.windows.create(
           {
             url: pageUrl,
             focused: true,
             type: 'normal',
           },
-          (win) => {
+          (createdWin) => {
             const err = chrome.runtime.lastError;
-            if (err || !win) {
+            if (err || !createdWin) {
               reject(err || new Error('無法建立新視窗'));
               return;
             }
-            resolve(win);
+            resolve(createdWin);
           }
         );
       });
+     
+      // 註冊父清單
+      try {
+        await chrome.runtime.sendMessage({
+          type: 'register-parent-list',
+          windowId: win.id,
+          listId: list.id
+        });
+      } catch (error) {
+        console.error('註冊父清單失敗:', error);
+      }
+     
       statusEl.textContent = '已在新視窗開啟清單（稍候將自動載入分頁與群組）';
     }
   } catch (error) {
@@ -5101,10 +5139,208 @@ async function createNewGroup(listId) {
   }
 }
 
+// ============================================================================
+// 父清單追蹤機制 - 前端函式
+// ============================================================================
+
+/**
+ * 檢查當前視窗是否有父清單，如果有則顯示確認對話框
+ * @returns {Promise<{ shouldOverwrite: boolean, parentListId: string | null, parentListName: string | null }>}
+ */
+async function checkAndHandleParentList() {
+  try {
+    console.log('[UI] 開始檢查父清單...');
+    
+    // [修正] 在 Popup 中，windows.getCurrent 可能會怪怪的
+    // 改用查詢 active tab 的 windowId，這通常是最準確的「使用者當前看到的視窗」
+    let windowId = null;
+    try {
+        const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (tabs && tabs.length > 0) {
+            windowId = tabs[0].windowId;
+        } else {
+            // Fallback
+            const win = await chrome.windows.getCurrent({ populate: false });
+            windowId = win?.id;
+        }
+    } catch (e) {
+        console.error('[UI] 取得 Window ID 失敗:', e);
+    }
+
+    console.log(`[UI] 當前 Window ID: ${windowId}`);
+
+    if (!windowId) {
+      return { shouldOverwrite: false, parentListId: null, parentListName: null };
+    }
+
+    // 發送訊息查詢父清單
+    const response = await chrome.runtime.sendMessage({
+      type: 'get-parent-list',
+      windowId: windowId
+    });
+    
+    console.log('[UI] 查詢結果:', response);
+
+    if (response?.status === 'ok' && response.listId && response.listName) {
+      // 有父清單，顯示確認對話框
+      const shouldOverwrite = await showOverwriteParentListDialog(response.listName);
+      console.log(`[UI] 使用者選擇覆蓋: ${shouldOverwrite}`);
+      return {
+        shouldOverwrite,
+        parentListId: response.listId,
+        parentListName: response.listName
+      };
+    }
+
+    // 沒有父清單
+    return { shouldOverwrite: false, parentListId: null, parentListName: null };
+  } catch (error) {
+    console.error('檢查父清單失敗:', error);
+    // 發生錯誤時，當作沒有父清單，繼續建立新清單
+    return { shouldOverwrite: false, parentListId: null, parentListName: null };
+  }
+}
+
+/**
+ * 顯示覆蓋父清單的確認對話框
+ * @param {string} parentListName - 父清單名稱
+ * @returns {Promise<boolean>} - true = 覆蓋, false = 不覆蓋
+ */
+function showOverwriteParentListDialog(parentListName) {
+  return new Promise((resolve) => {
+    // 找到 captureButton 的父元素作為容器
+    const container = captureButton?.parentElement || document.body;
+    
+    // 檢查是否已有對話框
+    const existingDialog = container.querySelector('.overwrite-parent-list-confirmation');
+    if (existingDialog) {
+      existingDialog.remove();
+    }
+
+    // 創建對話框（使用與 showDeleteConfirmation 相同的結構和樣式）
+    const confirmation = document.createElement('div');
+    confirmation.className = 'delete-confirmation overwrite-parent-list-confirmation';
+
+    const prompt = document.createElement('p');
+    prompt.innerHTML = `是否要覆蓋父清單：<strong>${parentListName}</strong>？`;
+
+    const actions = document.createElement('div');
+    actions.className = 'delete-confirmation-actions';
+
+    const yesBtn = document.createElement('button');
+    yesBtn.type = 'button';
+    yesBtn.className = 'confirm-delete-button';
+    yesBtn.textContent = '是';
+
+    const noBtn = document.createElement('button');
+    noBtn.type = 'button';
+    noBtn.className = 'cancel-delete-button';
+    noBtn.textContent = '否';
+
+    yesBtn.addEventListener('click', () => {
+      confirmation.remove();
+      resolve(true);
+    });
+
+    noBtn.addEventListener('click', () => {
+      confirmation.remove();
+      resolve(false);
+    });
+
+    actions.appendChild(yesBtn);
+    actions.appendChild(noBtn);
+    confirmation.appendChild(prompt);
+    confirmation.appendChild(actions);
+    container.appendChild(confirmation);
+  });
+}
+
+/**
+ * 執行覆蓋父清單的操作
+ * @param {string} listId - 要覆蓋的清單 ID
+ * @returns {Promise<void>}
+ */
+async function overwriteParentList(listId) {
+  try {
+    statusEl.textContent = '覆蓋中…';
+    
+    // 取得當前視窗 ID
+    const currentWindow = await new Promise((resolve, reject) => {
+      chrome.windows.getCurrent({ populate: false }, (win) => {
+        const err = chrome.runtime.lastError;
+        if (err || !win) {
+          reject(err || new Error('無法取得當前視窗'));
+          return;
+        }
+        resolve(win);
+      });
+    });
+
+    // 發送訊息覆蓋父清單
+    const response = await chrome.runtime.sendMessage({
+      type: 'update-parent-list',
+      windowId: currentWindow.id,
+      listId
+    });
+
+    if (response?.status === 'ok') {
+      // 更新成功，重新載入清單
+      await fetchAllLists();
+      statusEl.textContent = '已覆蓋父清單';
+    } else {
+      throw new Error(response?.message || '覆蓋失敗');
+    }
+  } catch (error) {
+    console.error('覆蓋父清單失敗:', error);
+    statusEl.textContent = '覆蓋父清單失敗';
+    throw error;
+  }
+}
+
 async function createNewList() {
   captureButton.disabled = true;
   statusEl.textContent = '建立中…';
+  
   try {
+    // 先檢查是否有父清單
+    const { shouldOverwrite, parentListId, parentListName } = await checkAndHandleParentList();
+    
+    if (shouldOverwrite && parentListId) {
+      // 使用者選擇覆蓋父清單
+      await overwriteParentList(parentListId);
+      
+      if (captureMode === 'close') {
+        // 覆蓋父清單並關閉視窗時，清除父清單映射
+        try {
+          // 取得當前視窗 ID
+          const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+          let windowId = null;
+          if (tabs && tabs.length > 0) {
+            windowId = tabs[0].windowId;
+          } else {
+            const win = await chrome.windows.getCurrent({ populate: false });
+            windowId = win?.id;
+          }
+          
+          if (windowId) {
+            await chrome.runtime.sendMessage({
+              type: 'clear-parent-list',
+              windowId: windowId
+            });
+          }
+        } catch (error) {
+          console.error('清除父清單映射失敗:', error);
+          // 不影響主要功能，只記錄錯誤
+        }
+        
+        await focusPageAndCloseOtherTabs();
+      }
+      
+      captureButton.disabled = false;
+      return;
+    }
+    
+    // 沒有父清單或使用者選擇不覆蓋，建立新清單
     const response = await chrome.runtime.sendMessage({ type: 'create-new-list' });
     if (response?.status === 'ok') {
       allLists = response.allLists;
@@ -5112,6 +5348,29 @@ async function createNewList() {
       renderAllLists();
       statusEl.textContent = `已建立新清單：${response.list.name}`;
       if (captureMode === 'close') {
+        // 建立新清單並關閉視窗時，清除父清單映射
+        try {
+          // 取得當前視窗 ID
+          const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+          let windowId = null;
+          if (tabs && tabs.length > 0) {
+            windowId = tabs[0].windowId;
+          } else {
+            const win = await chrome.windows.getCurrent({ populate: false });
+            windowId = win?.id;
+          }
+          
+          if (windowId) {
+            await chrome.runtime.sendMessage({
+              type: 'clear-parent-list',
+              windowId: windowId
+            });
+          }
+        } catch (error) {
+          console.error('清除父清單映射失敗:', error);
+          // 不影響主要功能，只記錄錯誤
+        }
+        
         await focusPageAndCloseOtherTabs();
       }
     } else {
