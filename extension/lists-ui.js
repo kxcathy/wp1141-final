@@ -918,6 +918,43 @@ async function handleTabDrop(event, listId, targetGroupId, targetTabUrl) {
         const idx = sGroup.tabs.findIndex(t => t.url === draggedTabUrl);
         if (idx !== -1) {
           sourceTab = sGroup.tabs[idx];
+          
+          // 如果是同群組內拖曳，需要在移除源元素之前先計算插入位置
+          if (sourceGroupId === targetGroupId) {
+            const targetGroup = list.groups.find(g => g.id === targetGroupId);
+            if (targetGroup && targetGroup === sGroup) {
+              const targetIdx = targetGroup.tabs.findIndex(t => t.url === targetTabUrl);
+              if (targetIdx !== -1) {
+                // 在移除源元素之前，計算插入位置
+                // 如果源在目標之前（idx < targetIdx），移除源後目標索引會減1，插入位置應該是 targetIdx
+                // 如果源在目標之後（idx > targetIdx），移除源後目標索引不變，插入位置應該是 targetIdx
+                // 為了實現交換效果，我們應該插入到目標的位置
+                
+                // [Fix] 移除源元素
+                sGroup.tabs.splice(idx, 1);
+
+                // [Fix] 統一插入到 targetIdx 位置
+                // 無論是由前往後(1->2) 還是 由後往前(2->1)，在這個邏輯下都能達到「交換/佔位」的效果
+                targetGroup.tabs.splice(targetIdx, 0, sourceTab);
+                
+                // 更新釘選狀態
+                sourceTab.pinned = shouldBePinned;
+                
+                clearDragVisuals();
+                try {
+                  await persistGroupsOrder(listId, list.groups || [], list.ungroupedTabs || []);
+                  await fetchAllLists();
+                  statusEl.textContent = '已更新排序';
+                } catch (error) {
+                  console.error('移動分頁失敗:', error);
+                  statusEl.textContent = '無法移動分頁';
+                }
+                return;
+              }
+            }
+          }
+          
+          // 不是同群組內拖曳，直接移除源元素
           sGroup.tabs.splice(idx, 1);
         }
       }
@@ -932,8 +969,9 @@ async function handleTabDrop(event, listId, targetGroupId, targetTabUrl) {
 
   const targetGroup = list.groups.find(g => g.id === targetGroupId);
   if (targetGroup) {
+    // 跨群組或跨清單拖曳：源元素不在目標群組中，直接使用目標索引
     const targetIndex = targetGroup.tabs.findIndex(t => t.url === targetTabUrl);
-    let insertIndex = targetIndex === -1 ? targetGroup.tabs.length : targetIndex;
+    const insertIndex = targetIndex === -1 ? targetGroup.tabs.length : targetIndex;
     targetGroup.tabs.splice(insertIndex, 0, sourceTab);
   }
 
@@ -979,13 +1017,8 @@ async function handleGroupDrop(event, listId, targetGroupId) {
   
   if (targetVisualIndex === -1) { clearDragVisuals(); return; }
 
-  // 只有同清單內移動時才需要調整索引
-  if (!isCrossList) {
-    const sourceVisualIndex = visualOrder.findIndex(u => u.type === 'group' && u.data.id === draggedGroupId);
-    if (sourceVisualIndex !== -1 && sourceVisualIndex < targetVisualIndex) {
-      targetVisualIndex -= 1;
-    }
-  }
+  // 移除索引調整邏輯，讓 reorderUnitByVisualIndex 統一處理
+  // reorderUnitByVisualIndex 會先移除源元素，再插入到目標位置，因此不需要預先調整索引
 
   clearDragVisuals();
 
@@ -1022,13 +1055,8 @@ async function handleGroupDropOnTab(event, listId, targetGroupId, targetTabUrl) 
   
   if (targetVisualIndex === -1) { clearDragVisuals(); return; }
   
-  // 只有同清單內移動時才需要調整索引
-  if (!isCrossList) {
-    const sourceVisualIndex = visualOrder.findIndex(u => u.type === 'group' && u.data.id === draggedGroupId);
-    if (sourceVisualIndex !== -1 && sourceVisualIndex < targetVisualIndex) {
-      targetVisualIndex -= 1;
-    }
-  }
+  // 移除索引調整邏輯，讓 reorderUnitByVisualIndex 統一處理
+  // reorderUnitByVisualIndex 會先移除源元素，再插入到目標位置，因此不需要預先調整索引
 
   clearDragVisuals();
 
