@@ -282,50 +282,62 @@ button:disabled {
 
 .copy-button {
   background: transparent;
-  border: 1px solid #cbd5e1;
   color: #64748b;
-  padding: 2px 6px;
-  border-radius: 4px;
+  padding: 0;
   cursor: pointer;
-  font-size: 0.85rem;
+  font-size: 0.9rem;
   line-height: 1.2;
   flex-shrink: 0;
-  transition: all 0.2s;
+  transition: color 0.2s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+}
+
+.copy-button svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
 }
 
 .copy-button:hover {
-  background: #f1f5f9;
-  border-color: #94a3b8;
-  color: #475569;
+  color: #3b82f6;
 }
 
 .copy-button:active {
-  background: #e2e8f0;
+  color: #60a5fa;
 }
 
 .delete-button {
   background: transparent;
-  border: 1px solid #cbd5e1;
   color: #64748b;
-  padding: 2px 6px;
-  border-radius: 4px;
+  padding: 0;
   cursor: pointer;
-  font-size: 0.85rem;
+  font-size: 0.9rem;
   line-height: 1.2;
   flex-shrink: 0;
-  transition: all 0.2s;
+  transition: color 0.2s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+}
+
+.delete-button svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
 }
 
 .delete-button:hover {
-  background: #fee2e2;
-  border-color: #fca5a5;
   color: #dc2626;
-  transform: scale(1.05);
 }
 
 .delete-button:active {
-  background: #fecaca;
-  transform: scale(0.98);
+  color: #b91c1c;
 }
 
 .share-controls {

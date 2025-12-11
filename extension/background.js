@@ -467,26 +467,117 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }
 });
 
-function findTabInList(list, url) {
-  // Check groups first
-  for (const group of list.groups || []) {
-    const tabIndex = group.tabs.findIndex((tab) => tab.url === url);
-    if (tabIndex !== -1) {
-      return { group, tabIndex, tab: group.tabs[tabIndex] };
+function findTabInList(list, url, groupId = null, tabIndex = null) {
+  // 如果提供了 groupId 和 tabIndex，直接使用索引定位（最精確）
+  if (groupId !== null && groupId !== undefined && groupId !== 'ungrouped' && tabIndex !== null && tabIndex !== undefined) {
+    const group = findGroupInList(list, groupId);
+    if (group && group.tabs && tabIndex >= 0 && tabIndex < group.tabs.length) {
+      const tab = group.tabs[tabIndex];
+      if (tab && tab.url === url) {
+        return { group, tabIndex, tab, isUngrouped: false };
+      }
     }
   }
-  // Check ungrouped tabs
-  if (list.ungroupedTabs) {
-    const tabIndex = list.ungroupedTabs.findIndex((tab) => tab.url === url);
-    if (tabIndex !== -1) {
-      return { group: null, tabIndex, tab: list.ungroupedTabs[tabIndex], isUngrouped: true };
+  
+  // 如果 groupId 是 null 或 'ungrouped' 且提供了 tabIndex，在未分組分頁中查找
+  if ((groupId === null || groupId === undefined || groupId === 'ungrouped') && tabIndex !== null && tabIndex !== undefined) {
+    if (list.ungroupedTabs && tabIndex >= 0 && tabIndex < list.ungroupedTabs.length) {
+      const tab = list.ungroupedTabs[tabIndex];
+      if (tab && tab.url === url) {
+        return { group: null, tabIndex, tab, isUngrouped: true };
+      }
     }
   }
+  
+  // 如果只提供了 groupId（沒有 tabIndex），在指定群組中按 URL 查找（向後兼容）
+  if (groupId !== null && groupId !== undefined && groupId !== 'ungrouped' && (tabIndex === null || tabIndex === undefined)) {
+    const group = findGroupInList(list, groupId);
+    if (group) {
+      const foundIndex = group.tabs.findIndex((tab) => tab.url === url);
+      if (foundIndex !== -1) {
+        return { group, tabIndex: foundIndex, tab: group.tabs[foundIndex], isUngrouped: false };
+      }
+    }
+  }
+  
+  // 如果 groupId 是 null 或 'ungrouped' 且沒有 tabIndex，在未分組分頁中按 URL 查找（向後兼容）
+  if ((groupId === null || groupId === undefined || groupId === 'ungrouped') && (tabIndex === null || tabIndex === undefined)) {
+    if (list.ungroupedTabs) {
+      const foundIndex = list.ungroupedTabs.findIndex((tab) => tab.url === url);
+      if (foundIndex !== -1) {
+        return { group: null, tabIndex: foundIndex, tab: list.ungroupedTabs[foundIndex], isUngrouped: true };
+      }
+    }
+  }
+  
+  // 如果沒有提供 groupId 和 tabIndex，則按原邏輯查找（向後兼容）
+  if (groupId === null || groupId === undefined) {
+    // Check groups first
+    for (const group of list.groups || []) {
+      const foundIndex = group.tabs.findIndex((tab) => tab.url === url);
+      if (foundIndex !== -1) {
+        return { group, tabIndex: foundIndex, tab: group.tabs[foundIndex], isUngrouped: false };
+      }
+    }
+    // Check ungrouped tabs
+    if (list.ungroupedTabs) {
+      const foundIndex = list.ungroupedTabs.findIndex((tab) => tab.url === url);
+      if (foundIndex !== -1) {
+        return { group: null, tabIndex: foundIndex, tab: list.ungroupedTabs[foundIndex], isUngrouped: true };
+      }
+    }
+  }
+  
   return null;
 }
 
 function findGroupInList(list, groupId) {
   return list.groups?.find((g) => g.id === groupId) || null;
+}
+
+// 根據位置資訊獲取分頁
+function getTabByLocation(list, location) {
+  if (!list || !location) return null;
+  
+  if (location.locationType === 'ungrouped') {
+    // 從 ungroupedTabs 獲取
+    if (!list.ungroupedTabs || location.tabIndex < 0 || location.tabIndex >= list.ungroupedTabs.length) {
+      return null;
+    }
+    return {
+      group: null,
+      tabIndex: location.tabIndex,
+      tab: list.ungroupedTabs[location.tabIndex],
+      isUngrouped: true
+    };
+  } else if (location.locationType === 'group') {
+    // 從群組中獲取
+    let group = null;
+    
+    // 優先使用 groupIndex（如果提供）
+    if (location.groupIndex !== null && location.groupIndex !== undefined) {
+      if (!list.groups || location.groupIndex < 0 || location.groupIndex >= list.groups.length) {
+        return null;
+      }
+      group = list.groups[location.groupIndex];
+    } else if (location.groupId) {
+      // 如果沒有 groupIndex，使用 groupId 查找
+      group = findGroupInList(list, location.groupId);
+    }
+    
+    if (!group || !group.tabs || location.tabIndex < 0 || location.tabIndex >= group.tabs.length) {
+      return null;
+    }
+    
+    return {
+      group,
+      tabIndex: location.tabIndex,
+      tab: group.tabs[location.tabIndex],
+      isUngrouped: false
+    };
+  }
+  
+  return null;
 }
 
 // 根據位置資訊移除分頁
@@ -502,13 +593,23 @@ function removeTabByLocation(list, location) {
     return true;
   } else if (location.locationType === 'group') {
     // 從群組中移除
-    if (!list.groups || location.groupIndex === null || location.groupIndex < 0 || location.groupIndex >= list.groups.length) {
-      return false;
+    let group = null;
+    
+    // 優先使用 groupIndex（如果提供）
+    if (location.groupIndex !== null && location.groupIndex !== undefined) {
+      if (!list.groups || location.groupIndex < 0 || location.groupIndex >= list.groups.length) {
+        return false;
+      }
+      group = list.groups[location.groupIndex];
+    } else if (location.groupId) {
+      // 如果沒有 groupIndex，使用 groupId 查找
+      group = findGroupInList(list, location.groupId);
     }
-    const group = list.groups[location.groupIndex];
+    
     if (!group || !group.tabs || location.tabIndex < 0 || location.tabIndex >= group.tabs.length) {
       return false;
     }
+    
     group.tabs.splice(location.tabIndex, 1);
     // 注意：不移除空群組，保留空群組結構
     return true;
@@ -886,7 +987,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === 'delete-tab') {
     ensureState().then(() => {
-      const { url: urlToDelete, listId } = message;
+      const { location, listId } = message;
       const targetList = listId ? lists.find((l) => l.id === listId) : getCurrentList();
 
       if (!targetList) {
@@ -896,17 +997,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const isStashList = targetList.id === STASH_LIST_ID || targetList.isStash === true;
 
-      // 使用統一的 findTabInList 函數（暫存清單也使用 ungroupedTabs）
-      const found = findTabInList(targetList, urlToDelete);
-      if (!found) {
+      // 使用統一的 removeTabByLocation 函數
+      const removed = removeTabByLocation(targetList, location);
+      if (!removed) {
         sendResponse({ status: 'error', message: 'Tab not found' });
         return;
       }
 
-      if (found.isUngrouped) {
-        targetList.ungroupedTabs.splice(found.tabIndex, 1);
-      } else if (found.group) {
-        found.group.tabs.splice(found.tabIndex, 1);
+      // 如果刪除的是未分組分頁，需要更新群組索引
+      if (location.locationType === 'ungrouped' && targetList.groups) {
+        targetList.groups.forEach(group => {
+          if (typeof group._insertAfterUngroupedIndex === 'number' && 
+              group._insertAfterUngroupedIndex > location.tabIndex) {
+            group._insertAfterUngroupedIndex--;
+          }
+        });
       }
 
       saveState()
@@ -1354,7 +1459,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === 'update-tab-note') {
     ensureState().then(() => {
-      const { listId, url, note } = message;
+      const { listId, location, note } = message;
       const list = lists.find((l) => l.id === listId);
 
       if (!list) {
@@ -1362,7 +1467,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
 
-      const found = findTabInList(list, url);
+      const found = getTabByLocation(list, location);
       if (!found) {
         sendResponse({ status: 'error', message: 'Tab not found' });
         return;
@@ -1381,6 +1486,43 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         .catch((error) => {
           console.error('Failed to persist tab note:', error);
           sendResponse({ status: 'error', message: '無法更新備註' });
+        });
+    });
+    return true;
+  }
+
+  if (message?.type === 'update-tab-title') {
+    ensureState().then(() => {
+      const { listId, location, title } = message;
+      const list = lists.find((l) => l.id === listId);
+
+      if (!list) {
+        sendResponse({ status: 'error', message: 'List not found' });
+        return;
+      }
+
+      const found = getTabByLocation(list, location);
+      if (!found) {
+        sendResponse({ status: 'error', message: 'Tab not found' });
+        return;
+      }
+
+      // 如果提供了 title，使用它（允許空字串）；否則保持原值
+      if (title !== undefined && title !== null) {
+        found.tab.title = title.trim();
+      }
+
+      saveState()
+        .then(() =>
+          sendResponse({
+            status: 'ok',
+            list,
+            allLists: lists
+          })
+        )
+        .catch((error) => {
+          console.error('Failed to persist tab title:', error);
+          sendResponse({ status: 'error', message: '無法更新分頁名稱' });
         });
     });
     return true;

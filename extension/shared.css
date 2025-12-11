@@ -826,6 +826,32 @@ button:disabled {
   box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
 }
 
+.parent-list-view-modal {
+  background: #fff;
+  border-radius: 12px;
+  padding: 24px;
+  max-width: 700px;
+  width: 100%;
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+}
+
+.parent-list-link {
+  color: #2563eb;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.parent-list-link:hover {
+  color: #1d4ed8;
+}
+
+.parent-list-content {
+  margin-top: 16px;
+}
+
 .note-editor-input-container {
   margin-bottom: 20px;
 }
@@ -850,6 +876,75 @@ button:disabled {
 
 .note-editor-input::placeholder {
   color: #94a3b8;
+}
+
+/* Tab interface for editor modal */
+.tab-editor-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 20px;
+  border-bottom: 2px solid #e2e8f0;
+}
+
+.tab-editor-tab {
+  padding: 8px 16px;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -2px;
+  cursor: pointer;
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: #64748b;
+  transition: all 0.2s;
+}
+
+.tab-editor-tab:hover {
+  color: #2563eb;
+}
+
+.tab-editor-tab.active {
+  color: #2563eb;
+  border-bottom-color: #2563eb;
+  font-weight: 600;
+}
+
+.tab-editor-content {
+  display: none;
+}
+
+.tab-editor-content.active {
+  display: block;
+}
+
+.tab-editor-input {
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  padding: 12px;
+  font-size: 0.95rem;
+  font-family: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.tab-editor-input:focus {
+  border-color: #2563eb;
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
+}
+
+.tab-editor-input::placeholder {
+  color: #94a3b8;
+}
+
+.tab-editor-input[type="text"] {
+  min-height: 44px;
+}
+
+.tab-editor-input[type="textarea"],
+.tab-editor-input.textarea {
+  min-height: 120px;
 }
 
 .copy-button {
@@ -1423,6 +1518,33 @@ body[data-view="page"] .group-tail-drop-target.drag-over {
   gap: 8px;
   margin-bottom: 12px;
   padding-bottom: 8px;
+}
+
+.group-collapse-button {
+  background: transparent;
+  border: none;
+  color: #64748b;
+  padding: 2px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.75rem;
+  line-height: 1.2;
+  flex-shrink: 0;
+  transition: all 0.2s;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.group-collapse-button:hover {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.group-collapse-button:active {
+  background: #e2e8f0;
   scroll-margin-top: 88px; /* 避開 header，留出空間 */
   border-bottom: 1px solid #e2e8f0;
 }

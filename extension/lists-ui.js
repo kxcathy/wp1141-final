@@ -10,7 +10,8 @@ const getStatusEl = () => {
 };
 let allLists = [];
 let currentListId = null;
-const collapsedLists = new Set(); 
+const collapsedLists = new Set();
+const collapsedGroups = new Set(); // 收合的群組 
 const viewMode = document.body?.dataset?.view || 'popup';
 const isPageView = viewMode === 'page';
 const openFullPageButton = document.getElementById('openFullPageButton');
@@ -1365,11 +1366,19 @@ function createNoteRow(listId, tab) {
   return container;
 }
 
-function showNoteEditor(listId, tab, noteTextEl) {
+function showNoteEditor(listId, tab, noteTextEl, titleEl = null, location = null) {
   // 如果已經有彈出視窗，先移除
   const existingModal = document.querySelector('.note-editor-modal');
   if (existingModal) {
     existingModal.closest('.modal-overlay')?.remove();
+  }
+
+  // 如果沒有提供 titleEl，嘗試從 noteTextEl 的父元素找到
+  if (!titleEl && noteTextEl) {
+    const item = noteTextEl.closest('li');
+    if (item) {
+      titleEl = item.querySelector('.tab-title');
+    }
   }
 
   // 建立遮罩層
@@ -1390,7 +1399,7 @@ function showNoteEditor(listId, tab, noteTextEl) {
   
   const title = document.createElement('h3');
   title.className = 'modal-title';
-  title.textContent = '編輯備註';
+  title.textContent = '編輯分頁';
   title.style.margin = '0';
   titleRow.appendChild(title);
 
@@ -1408,17 +1417,85 @@ function showNoteEditor(listId, tab, noteTextEl) {
   
   modal.appendChild(titleRow);
 
-  // 輸入框容器
-  const inputContainer = document.createElement('div');
-  inputContainer.className = 'note-editor-input-container';
+  // Tab 切換按鈕
+  const tabsContainer = document.createElement('div');
+  tabsContainer.className = 'tab-editor-tabs';
 
-  const textarea = document.createElement('textarea');
-  textarea.rows = 5;
-  textarea.className = 'note-editor-input';
-  textarea.value = tab.note || '';
-  textarea.placeholder = '輸入備註內容...';
-  inputContainer.appendChild(textarea);
-  modal.appendChild(inputContainer);
+  const noteTab = document.createElement('button');
+  noteTab.type = 'button';
+  noteTab.className = 'tab-editor-tab active';
+  noteTab.textContent = '備註';
+  noteTab.dataset.tab = 'note';
+
+  const titleTab = document.createElement('button');
+  titleTab.type = 'button';
+  titleTab.className = 'tab-editor-tab';
+  titleTab.textContent = '分頁名稱';
+  titleTab.dataset.tab = 'title';
+
+  tabsContainer.appendChild(noteTab);
+  tabsContainer.appendChild(titleTab);
+  modal.appendChild(tabsContainer);
+
+  // 備註內容區域
+  const noteContent = document.createElement('div');
+  noteContent.className = 'tab-editor-content active';
+  noteContent.dataset.content = 'note';
+
+  const noteInputContainer = document.createElement('div');
+  noteInputContainer.className = 'note-editor-input-container';
+
+  const noteTextarea = document.createElement('textarea');
+  noteTextarea.rows = 5;
+  noteTextarea.className = 'note-editor-input tab-editor-input textarea';
+  noteTextarea.value = tab.note || '';
+  noteTextarea.placeholder = '輸入備註內容...';
+  noteInputContainer.appendChild(noteTextarea);
+  noteContent.appendChild(noteInputContainer);
+
+  // 分頁名稱內容區域
+  const titleContent = document.createElement('div');
+  titleContent.className = 'tab-editor-content';
+  titleContent.dataset.content = 'title';
+
+  const titleInputContainer = document.createElement('div');
+  titleInputContainer.className = 'note-editor-input-container';
+
+  const titleInput = document.createElement('input');
+  titleInput.type = 'text';
+  titleInput.className = 'tab-editor-input';
+  titleInput.value = tab.title || '';
+  titleInput.placeholder = '輸入分頁名稱...';
+  titleInputContainer.appendChild(titleInput);
+  titleContent.appendChild(titleInputContainer);
+
+  modal.appendChild(noteContent);
+  modal.appendChild(titleContent);
+
+  // Tab 切換邏輯
+  let currentTab = 'note';
+  const switchTab = (tabName) => {
+    currentTab = tabName;
+    // 更新 tab 按鈕狀態
+    noteTab.classList.toggle('active', tabName === 'note');
+    titleTab.classList.toggle('active', tabName === 'title');
+    // 更新內容區域顯示
+    noteContent.classList.toggle('active', tabName === 'note');
+    titleContent.classList.toggle('active', tabName === 'title');
+    // 聚焦到當前輸入框
+    setTimeout(() => {
+      if (tabName === 'note') {
+        noteTextarea.focus();
+        noteTextarea.setSelectionRange(noteTextarea.value.length, noteTextarea.value.length);
+      } else {
+        titleInput.focus();
+        titleInput.setSelectionRange(titleInput.value.length, titleInput.value.length);
+      }
+    }, 50);
+  };
+
+  noteTab.addEventListener('click', () => switchTab('note'));
+  titleTab.addEventListener('click', () => switchTab('title'));
 
   // 操作按鈕容器
   const actions = document.createElement('div');
@@ -1434,6 +1511,10 @@ function showNoteEditor(listId, tab, noteTextEl) {
   cancelBtn.className = 'modal-button modal-button-cancel';
   cancelBtn.textContent = '取消';
 
+  // 儲存原始值，用於取消時恢復
+  const originalNote = tab.note || '';
+  const originalTitle = tab.title || '';
+
   // 關閉彈出視窗的函數
   const closeModal = () => {
     overlay.remove();
@@ -1441,23 +1522,34 @@ function showNoteEditor(listId, tab, noteTextEl) {
   };
 
   confirmBtn.addEventListener('click', async () => {
-    const newNote = textarea.value.trim();
     try {
-      await updateTabNote(listId, tab.url, newNote);
-      noteTextEl.textContent = newNote;
-      if (newNote) {
-        noteTextEl.classList.remove('tab-note--empty');
+      if (currentTab === 'note') {
+        const newNote = noteTextarea.value.trim();
+        await updateTabNote(listId, location, newNote);
+        noteTextEl.textContent = newNote;
+        if (newNote) {
+          noteTextEl.classList.remove('tab-note--empty');
+        } else {
+          noteTextEl.classList.add('tab-note--empty');
+        }
       } else {
-        noteTextEl.classList.add('tab-note--empty');
+        const newTitle = titleInput.value.trim();
+        await updateTabTitle(listId, location, newTitle);
+        // Note: titleEl will be updated automatically via renderAllLists() in updateTabTitle
       }
       closeModal();
     } catch (error) {
-      console.error('更新備註失敗:', error);
-      showStatus('無法更新備註', 'error');
+      console.error('更新失敗:', error);
+      showStatus('無法更新', 'error');
     }
   });
 
-  cancelBtn.addEventListener('click', closeModal);
+  cancelBtn.addEventListener('click', () => {
+    // 恢復原始值
+    noteTextarea.value = originalNote;
+    titleInput.value = originalTitle;
+    closeModal();
+  });
 
   actions.appendChild(confirmBtn);
   actions.appendChild(cancelBtn);
@@ -1466,6 +1558,9 @@ function showNoteEditor(listId, tab, noteTextEl) {
   // 點擊遮罩層關閉
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay) {
+      // 恢復原始值
+      noteTextarea.value = originalNote;
+      titleInput.value = originalTitle;
       closeModal();
     }
   });
@@ -1473,6 +1568,9 @@ function showNoteEditor(listId, tab, noteTextEl) {
   // ESC 鍵關閉
   const handleEscKey = (e) => {
     if (e.key === 'Escape') {
+      // 恢復原始值
+      noteTextarea.value = originalNote;
+      titleInput.value = originalTitle;
       closeModal();
     }
   };
@@ -1484,16 +1582,16 @@ function showNoteEditor(listId, tab, noteTextEl) {
 
   // 自動聚焦到輸入框
   setTimeout(() => {
-    textarea.focus();
-    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    noteTextarea.focus();
+    noteTextarea.setSelectionRange(noteTextarea.value.length, noteTextarea.value.length);
   }, 100);
 }
 
-async function updateTabNote(listId, url, note) {
+async function updateTabNote(listId, location, note) {
   const response = await chrome.runtime.sendMessage({
     type: 'update-tab-note',
     listId,
-    url,
+    location,
     note,
   });
 
@@ -1503,6 +1601,23 @@ async function updateTabNote(listId, url, note) {
     renderAllLists();
   } else if (response) {
     throw new Error(response.message || '更新備註失敗');
+  }
+}
+
+async function updateTabTitle(listId, location, title) {
+  const response = await chrome.runtime.sendMessage({
+    type: 'update-tab-title',
+    listId,
+    location,
+    title,
+  });
+
+  if (response?.status === 'ok') {
+    allLists = response.allLists;
+    currentListId = response.list?.id ?? currentListId;
+    renderAllLists();
+  } else if (response) {
+    throw new Error(response.message || '更新分頁名稱失敗');
   }
 }
 
@@ -2297,11 +2412,40 @@ function renderGroupsForList(list, isCurrentList = false) {
 
   const groups = list.groups || [];
   const ungroupedTabs = list.ungroupedTabs || [];
+
+  // Fix 1 & 2: 在計算視覺順序前，先強制對未分組分頁進行排序 (釘選在前)
+  // 這解決了合併後順序錯亂的問題，也能確保即使 index 算錯，釘選分頁永遠在群組上方
+  if (list.ungroupedTabs) {
+    list.ungroupedTabs.sort((a, b) => {
+      // 釘選的排前面
+      if (a.pinned && !b.pinned) return -1;
+      if (!a.pinned && b.pinned) return 1;
+      return 0; // 同狀態保持原順序
+    });
+  }
   
   const hasGroups = groups.some(g => g.tabs && g.tabs.length > 0);
   if (!hasGroups && ungroupedTabs.length === 0) {
     const empty = document.createElement('div');
-    empty.className = 'empty-message';
+    empty.className = 'empty-message';// [FIX START] 修改這裡：移除分頁並更新群組索引
+    if (found.isUngrouped) {
+      // 1. 移除分頁
+      targetList.ungroupedTabs.splice(found.tabIndex, 1);
+
+      // 2. 關鍵修正：檢查所有群組，如果群組位於被刪除分頁的「後面」，索引需要 -1
+      if (targetList.groups) {
+        targetList.groups.forEach(group => {
+          if (typeof group._insertAfterUngroupedIndex === 'number' && 
+              group._insertAfterUngroupedIndex > found.tabIndex) {
+            group._insertAfterUngroupedIndex--;
+          }
+        });
+      }
+    } else if (found.group) {
+      // 如果是刪除群組內的分頁，不需要調整外部索引
+      found.group.tabs.splice(found.tabIndex, 1);
+    }
+    // [FIX END]
     empty.textContent = '目前沒有分頁。';
     groupsContainer.appendChild(empty);
     return groupsContainer;
@@ -2508,7 +2652,7 @@ function renderUngroupedTabs(listId, tabs, isCurrentList, startIndex = 0, includ
   tabs.forEach((tab, index) => {
     // 判斷是否為最後一個分頁（如果沒有 tailSlot，則最後一個就是最後一個；如果有 tailSlot，則倒數第二個是最後一個分頁）
     const isLastTab = includeTailSlot ? (index === tabs.length - 1) : (index === tabs.length - 1);
-    const item = renderTabInGroup(listId, null, tab, startIndex + index, isCurrentList, isLastTab);
+    const item = renderTabInGroup(listId, null, tab, startIndex + index, isCurrentList, isLastTab, null);
     container.appendChild(item);
   });
 
@@ -2582,6 +2726,35 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
       }
     });
   }
+  
+  // 添加收合/展開按鈕
+  const toggleButton = document.createElement('button');
+  toggleButton.type = 'button';
+  toggleButton.className = 'group-collapse-button';
+  toggleButton.setAttribute('aria-label', '收合/展開群組');
+  const groupKey = `${listId}-${group.id}`;
+  const isCollapsed = collapsedGroups.has(groupKey);
+  toggleButton.textContent = isCollapsed ? '▶' : '▼';
+  toggleButton.title = isCollapsed ? '展開群組' : '收合群組';
+  
+  toggleButton.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const tabsContainer = groupDiv.querySelector('.tabs-container');
+    
+    if (collapsedGroups.has(groupKey)) {
+      collapsedGroups.delete(groupKey);
+      toggleButton.textContent = '▼';
+      toggleButton.title = '收合群組';
+      if (tabsContainer) tabsContainer.style.display = '';
+    } else {
+      collapsedGroups.add(groupKey);
+      toggleButton.textContent = '▶';
+      toggleButton.title = '展開群組';
+      if (tabsContainer) tabsContainer.style.display = 'none';
+    }
+  });
+  
+  groupHeader.appendChild(toggleButton);
   
   // 移除群組標題的釘選按鈕（不再支援群組釘選）
 
@@ -2661,6 +2834,11 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
   const tabsContainer = document.createElement('ul');
   tabsContainer.className = 'tabs-container';
   
+  // 檢查初始收合狀態
+  if (isCollapsed) {
+    tabsContainer.style.display = 'none';
+  }
+  
   const sortedTabs = [...(group.tabs || [])].sort((a, b) => {
     if (a.pinned && !b.pinned) return -1;
     if (!a.pinned && b.pinned) return 1;
@@ -2670,7 +2848,7 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
   sortedTabs.forEach((tab, tabIndex) => {
     // 判斷是否為群組中的最後一個分頁
     const isLastTab = tabIndex === sortedTabs.length - 1;
-    const tabElement = renderTabInGroup(listId, group.id, tab, tabIndex, isCurrentList, isLastTab);
+    const tabElement = renderTabInGroup(listId, group.id, tab, tabIndex, isCurrentList, isLastTab, groupIndex);
     tabsContainer.appendChild(tabElement);
   });
 
@@ -2711,7 +2889,7 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
   return groupDiv;
 }
 
-function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList, isLastTab = false) {
+function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList, isLastTab = false, groupIndex = null) {
   const item = document.createElement('li');
   item.dataset.dragType = 'tab';
   
@@ -2861,11 +3039,26 @@ function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList, isLastT
     // 點擊事件將在 noteRow 創建後更新
     noteButton.addEventListener('click', (e) => {
       e.stopPropagation();
-      // 找到對應的 noteText 元素
+      // 找到對應的 noteText 元素和 title 元素
       const noteRow = item.querySelector('.note-row');
       const noteText = noteRow ? noteRow.querySelector('.tab-note') : null;
+      const titleEl = item.querySelector('.tab-title');
       if (noteText) {
-        showNoteEditor(listId, tab, noteText);
+        // 構建 location 對象
+        const location = groupId && groupId !== 'ungrouped' && groupId !== null
+          ? {
+              locationType: 'group',
+              groupId: groupId,
+              groupIndex: groupIndex, // 從參數獲取
+              tabIndex: tabIndex
+            }
+          : {
+              locationType: 'ungrouped',
+              groupId: null,
+              groupIndex: null,
+              tabIndex: tabIndex
+            };
+        showNoteEditor(listId, tab, noteText, titleEl, location);
       }
     });
     titleRow.appendChild(noteButton);
@@ -2888,9 +3081,24 @@ function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList, isLastT
   deleteButton.addEventListener('click', async (e) => {
     e.stopPropagation();
     try {
+      // 構建 location 對象
+      const location = groupId && groupId !== 'ungrouped' && groupId !== null
+        ? {
+            locationType: 'group',
+            groupId: groupId,
+            groupIndex: groupIndex,
+            tabIndex: tabIndex
+          }
+        : {
+            locationType: 'ungrouped',
+            groupId: null,
+            groupIndex: null,
+            tabIndex: tabIndex
+          };
+      
       const response = await chrome.runtime.sendMessage({ 
         type: 'delete-tab', 
-        url: tab.url,
+        location: location,
         listId: listId
       });
       if (response?.status === 'ok') {
@@ -3196,11 +3404,19 @@ function renderTabsForList(list, isCurrentList = false) {
       
       noteButton.addEventListener('click', (e) => {
         e.stopPropagation();
-        // 找到對應的 noteText 元素
+        // 找到對應的 noteText 元素和 title 元素
         const noteRow = item.querySelector('.note-row');
         const noteText = noteRow ? noteRow.querySelector('.tab-note') : null;
+        const titleEl = item.querySelector('.tab-title');
         if (noteText) {
-          showNoteEditor(listId, tab, noteText);
+          // renderTabsForList 處理的是舊格式未分組分頁
+          const location = {
+            locationType: 'ungrouped',
+            groupId: null,
+            groupIndex: null,
+            tabIndex: index
+          };
+          showNoteEditor(listId, tab, noteText, titleEl, location);
         }
       });
       titleRow.appendChild(noteButton);
@@ -3223,9 +3439,17 @@ function renderTabsForList(list, isCurrentList = false) {
     deleteButton.addEventListener('click', async (e) => {
       e.stopPropagation();
       try {
+        // renderTabsForList 處理的是舊格式未分組分頁
+        const location = {
+          locationType: 'ungrouped',
+          groupId: null,
+          groupIndex: null,
+          tabIndex: index
+        };
+        
         const response = await chrome.runtime.sendMessage({ 
           type: 'delete-tab', 
-          url: tab.url,
+          location: location,
           listId: listId
         });
         if (response?.status === 'ok') {
@@ -3425,6 +3649,27 @@ function createShareControls(list) {
   cancelBtn.textContent = '取消';
   cancelBtn.className = 'share-cancel-button';
   cancelBtn.addEventListener('click', () => {
+    // 清空所有輸入框
+    if (!shareIsActive) {
+      // 未分享狀態：清空期限和自訂 ID 輸入框
+      const dayInput = panel.querySelector('input[aria-label="天數"]');
+      const hourInput = panel.querySelector('input[aria-label="小時數"]');
+      const minuteInput = panel.querySelector('input[aria-label="分鐘數"]');
+      const customInput = panel.querySelector('.share-field input[type="text"]');
+      
+      if (dayInput) dayInput.value = '';
+      if (hourInput) hourInput.value = '';
+      if (minuteInput) minuteInput.value = '';
+      if (customInput) customInput.value = '';
+    } else {
+      // 已分享狀態：恢復自訂 ID 編輯器的輸入框到預設值（當前的自訂 ID）
+      const customIdInput = panel.querySelector('.custom-id-controls input');
+      if (customIdInput && list.sharedInfo) {
+        customIdInput.value = list.sharedInfo.customId || '';
+      }
+    }
+    
+    // 收合面板
     panel.style.display = 'none';
     if (shareIsActive) {
       button.textContent = '顯示分享資訊';
@@ -6034,7 +6279,7 @@ async function checkAndHandleParentList() {
 
     if (response?.status === 'ok' && response.listId && response.listName) {
       // 有父清單，顯示確認對話框
-      const shouldOverwrite = await showOverwriteParentListDialog(response.listName);
+      const shouldOverwrite = await showOverwriteParentListDialog(response.listName, response.listId);
       console.log(`[UI] 使用者選擇覆蓋: ${shouldOverwrite}`);
       return {
         shouldOverwrite,
@@ -6055,16 +6300,37 @@ async function checkAndHandleParentList() {
 /**
  * 顯示覆蓋父清單的確認對話框
  * @param {string} parentListName - 父清單名稱
+ * @param {string} parentListId - 父清單 ID
  * @returns {Promise<boolean>} - true = 覆蓋, false = 不覆蓋
  */
-function showOverwriteParentListDialog(parentListName) {
+function showOverwriteParentListDialog(parentListName, parentListId) {
   return new Promise((resolve) => {
     // 找到 captureButton 的父元素作為容器
     const container = captureButton?.parentElement || document.body;
     
     // 創建帶有 HTML 的提示訊息
     const promptElement = document.createElement('p');
-    promptElement.innerHTML = `是否要覆蓋父清單：<strong>${parentListName}</strong>？`;
+    promptElement.style.margin = '0 0 8px 0';
+    
+    const textNode = document.createTextNode('是否要覆蓋父清單：');
+    promptElement.appendChild(textNode);
+    
+    // 創建超連結樣式的父清單名稱
+    const parentListLink = document.createElement('a');
+    parentListLink.href = '#';
+    parentListLink.className = 'parent-list-link';
+    parentListLink.textContent = parentListName;
+    parentListLink.style.color = '#2563eb';
+    parentListLink.style.textDecoration = 'underline';
+    parentListLink.style.cursor = 'pointer';
+    parentListLink.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      showParentListViewModal(parentListId);
+    });
+    
+    promptElement.appendChild(parentListLink);
+    promptElement.appendChild(document.createTextNode('？'));
     
     // 移除現有的確認對話框
     const existing = container.querySelector('.delete-confirmation');
@@ -6104,6 +6370,356 @@ function showOverwriteParentListDialog(parentListName) {
     confirmation.appendChild(actions);
     container.appendChild(confirmation);
   });
+}
+
+/**
+ * 顯示父清單的唯讀視圖
+ * @param {string} parentListId - 父清單 ID
+ */
+async function showParentListViewModal(parentListId) {
+  // 如果已經有彈出視窗，先移除
+  const existingModal = document.querySelector('.parent-list-view-modal');
+  if (existingModal) {
+    existingModal.closest('.modal-overlay')?.remove();
+  }
+
+  // 找到父清單
+  const parentList = allLists.find((l) => l.id === parentListId);
+  if (!parentList) {
+    showStatus('找不到父清單', 'error');
+    return;
+  }
+
+  // 獲取當前視窗的分頁 URL 集合（用於 highlight）
+  let currentWindowUrls = new Set();
+  try {
+    const tabs = await chrome.tabs.query({ currentWindow: true });
+    currentWindowUrls = new Set(tabs.map(tab => normalizeUrl(tab.url || '')));
+  } catch (error) {
+    console.error('獲取當前視窗分頁失敗:', error);
+  }
+
+  // 建立遮罩層
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+
+  // 建立彈出視窗
+  const modal = document.createElement('div');
+  modal.className = 'parent-list-view-modal';
+
+  // 標題行（合併父清單和清單名稱）
+  const titleRow = document.createElement('div');
+  titleRow.className = 'modal-title-row';
+  titleRow.style.display = 'flex';
+  titleRow.style.justifyContent = 'space-between';
+  titleRow.style.alignItems = 'center';
+  titleRow.style.marginBottom = '16px';
+  
+  const title = document.createElement('h3');
+  title.className = 'modal-title';
+  title.textContent = `父清單-${parentList.name || '未命名清單'}`;
+  title.style.margin = '0';
+  titleRow.appendChild(title);
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'modal-close-button';
+  closeBtn.textContent = '×';
+  closeBtn.style.background = 'transparent';
+  closeBtn.style.border = 'none';
+  closeBtn.style.fontSize = '1.5rem';
+  closeBtn.style.cursor = 'pointer';
+  closeBtn.style.color = '#64748b';
+  closeBtn.style.padding = '0';
+  closeBtn.style.width = '32px';
+  closeBtn.style.height = '32px';
+  closeBtn.style.display = 'flex';
+  closeBtn.style.alignItems = 'center';
+  closeBtn.style.justifyContent = 'center';
+  closeBtn.addEventListener('click', () => {
+    overlay.remove();
+    document.removeEventListener('keydown', handleEscKey);
+  });
+  titleRow.appendChild(closeBtn);
+  
+  modal.appendChild(titleRow);
+
+  // 說明區域：顯示highlight的意義
+  const legendDiv = document.createElement('div');
+  legendDiv.style.marginBottom = '16px';
+  legendDiv.style.padding = '8px 12px';
+  legendDiv.style.background = '#f8fafc';
+  legendDiv.style.borderRadius = '6px';
+  legendDiv.style.display = 'flex';
+  legendDiv.style.alignItems = 'center';
+  legendDiv.style.gap = '8px';
+  legendDiv.style.fontSize = '0.875rem';
+  legendDiv.style.color = '#475569';
+  
+  // 螢光色色塊
+  const colorBlock = document.createElement('div');
+  colorBlock.style.width = '20px';
+  colorBlock.style.height = '20px';
+  colorBlock.style.background = '#fef3c7';
+  colorBlock.style.borderLeft = '3px solid #f59e0b';
+  colorBlock.style.borderRadius = '2px';
+  colorBlock.style.flexShrink = '0';
+  
+  // 說明文字
+  const legendText = document.createElement('span');
+  legendText.textContent = '螢光色標記表示此分頁在父清單和當前視窗中都有出現';
+  
+  legendDiv.appendChild(colorBlock);
+  legendDiv.appendChild(legendText);
+  modal.appendChild(legendDiv);
+
+  // 內容容器（只有這個容器可以滾動）
+  const contentContainer = document.createElement('div');
+  contentContainer.className = 'parent-list-content';
+  contentContainer.style.flex = '1';
+  contentContainer.style.minHeight = '0';
+  contentContainer.style.overflowY = 'auto';
+
+  // 渲染群組和未分組分頁（唯讀模式，按照視覺順序）
+  const groupsContainer = renderGroupsForListReadOnly(parentList, currentWindowUrls);
+  contentContainer.appendChild(groupsContainer);
+
+  modal.appendChild(contentContainer);
+
+  // 關閉彈出視窗的函數
+  const closeModal = () => {
+    overlay.remove();
+    document.removeEventListener('keydown', handleEscKey);
+  };
+
+  // 點擊遮罩層關閉
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) {
+      closeModal();
+    }
+  });
+
+  // ESC 鍵關閉
+  const handleEscKey = (e) => {
+    if (e.key === 'Escape') {
+      closeModal();
+    }
+  };
+  document.addEventListener('keydown', handleEscKey);
+
+  // 添加到頁面
+  overlay.appendChild(modal);
+  document.body.appendChild(overlay);
+}
+
+/**
+ * 唯讀模式：渲染群組和未分組分頁（按照視覺順序）
+ */
+function renderGroupsForListReadOnly(list, currentWindowUrls) {
+  const groupsContainer = document.createElement('div');
+  groupsContainer.className = 'groups-container';
+
+  const groups = list.groups || [];
+  const ungroupedTabs = list.ungroupedTabs || [];
+
+  // 檢查是否有內容
+  const hasGroups = groups.some(g => g.tabs && g.tabs.length > 0);
+  if (!hasGroups && ungroupedTabs.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-message';
+    empty.textContent = '目前沒有分頁。';
+    groupsContainer.appendChild(empty);
+    return groupsContainer;
+  }
+
+  // 使用 buildVisualOrder 來取得正確的視覺順序
+  const visualOrder = buildVisualOrder(list);
+  
+  if (visualOrder.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-message';
+    empty.textContent = '目前沒有分頁。';
+    groupsContainer.appendChild(empty);
+    return groupsContainer;
+  }
+
+  // 按照視覺順序渲染，累積連續的未分組分頁成批次
+  let currentTabBatch = [];
+  let currentTabStartIndex = 0;
+
+  visualOrder.forEach((unit) => {
+    if (unit.type === 'tab') {
+      // 累積未分組分頁
+      currentTabBatch.push(unit.data);
+    } else if (unit.type === 'group') {
+      // 如果之前有累積的未分組分頁，先渲染它們
+      if (currentTabBatch.length > 0) {
+        const tabsContainer = renderUngroupedTabsReadOnly(list.id, currentTabBatch, currentWindowUrls, currentTabStartIndex);
+        groupsContainer.appendChild(tabsContainer);
+        currentTabStartIndex += currentTabBatch.length;
+        currentTabBatch = [];
+      }
+      
+      // 渲染群組
+      const groupIndex = groups.findIndex(g => g.id === unit.data.id);
+      const groupDiv = renderGroupReadOnly(list.id, unit.data, groupIndex, currentWindowUrls);
+      groupsContainer.appendChild(groupDiv);
+    }
+  });
+
+  // 處理最後剩餘的未分組分頁批次
+  if (currentTabBatch.length > 0) {
+    const tabsContainer = renderUngroupedTabsReadOnly(list.id, currentTabBatch, currentWindowUrls, currentTabStartIndex);
+    groupsContainer.appendChild(tabsContainer);
+  }
+
+  return groupsContainer;
+}
+
+/**
+ * 唯讀模式：渲染單個群組
+ */
+function renderGroupReadOnly(listId, group, groupIndex, currentWindowUrls) {
+  const groupDiv = document.createElement('div');
+  groupDiv.className = 'tab-group';
+  groupDiv.dataset.groupId = group.id;
+  groupDiv.style.borderColor = getChromeGroupColor(group.color);
+  
+  const groupHeader = document.createElement('div');
+  groupHeader.className = 'group-header';
+  
+  const groupName = document.createElement('h4');
+  groupName.className = 'group-name';
+  groupName.textContent = group.name;
+  groupName.style.cursor = 'default';
+  groupHeader.appendChild(groupName);
+  
+  groupDiv.appendChild(groupHeader);
+
+  const tabsContainer = document.createElement('ul');
+  tabsContainer.className = 'tabs-container';
+  
+  const sortedTabs = [...(group.tabs || [])].sort((a, b) => {
+    if (a.pinned && !b.pinned) return -1;
+    if (!a.pinned && b.pinned) return 1;
+    return 0;
+  });
+
+  sortedTabs.forEach((tab, tabIndex) => {
+    const isLastTab = tabIndex === sortedTabs.length - 1;
+    const tabElement = renderTabReadOnly(listId, group.id, tab, tabIndex, isLastTab, groupIndex, currentWindowUrls);
+    tabsContainer.appendChild(tabElement);
+  });
+
+  groupDiv.appendChild(tabsContainer);
+  return groupDiv;
+}
+
+/**
+ * 唯讀模式：渲染未分組分頁
+ */
+function renderUngroupedTabsReadOnly(listId, tabs, currentWindowUrls, startIndex = 0) {
+  const container = document.createElement('ul');
+  container.className = 'tabs-container ungrouped-tabs';
+  
+  tabs.forEach((tab, index) => {
+    const actualIndex = startIndex + index;
+    const isLastTab = index === tabs.length - 1;
+    const item = renderTabReadOnly(listId, null, tab, actualIndex, isLastTab, null, currentWindowUrls);
+    container.appendChild(item);
+  });
+
+  return container;
+}
+
+/**
+ * 唯讀模式：渲染單個分頁（不包含編輯按鈕）
+ */
+function renderTabReadOnly(listId, groupId, tab, tabIndex, isLastTab, groupIndex, currentWindowUrls) {
+  const item = document.createElement('li');
+  
+  if (isLastTab) {
+    item.classList.add('tab-item--last');
+  }
+
+  const titleRow = document.createElement('div');
+  titleRow.className = 'tab-title-row';
+
+  // 分頁名稱（超連結）
+  const title = document.createElement('a');
+  title.className = 'tab-title';
+  title.href = tab.url || '#';
+  title.target = '_blank';
+  title.rel = 'noreferrer';
+  title.textContent = `${tabIndex + 1}. ${tab.title || '未命名分頁'}`;
+  
+  // 如果當前視窗也有這個分頁，highlight
+  if (tab.url && currentWindowUrls.has(normalizeUrl(tab.url))) {
+    item.style.background = '#fef3c7';
+    item.style.borderLeft = '3px solid #f59e0b';
+    item.style.paddingLeft = 'calc(4px + 3px)';
+  }
+  
+  titleRow.appendChild(title);
+
+  // 釘選圖示（唯讀顯示）
+  if (groupId === null || groupId === 'ungrouped') {
+    const pinIndicator = document.createElement('span');
+    pinIndicator.style.marginLeft = '8px';
+    pinIndicator.style.color = tab.pinned ? '#0ea5e9' : '#94a3b8';
+    pinIndicator.textContent = tab.pinned ? '📌' : '';
+    if (tab.pinned) {
+      titleRow.appendChild(pinIndicator);
+    }
+  }
+
+  // 複製按鈕（保留，因為這是查看功能）
+  const copyButton = document.createElement('button');
+  copyButton.className = 'copy-button';
+  copyButton.setAttribute('aria-label', '複製網址');
+  copyButton.title = '複製網址';
+  
+  const copyIcon = createSVGIcon('public/copy.svg');
+  if (copyIcon) {
+    copyButton.appendChild(copyIcon);
+  } else {
+    copyButton.textContent = '📋';
+  }
+  
+  copyButton.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (tab.url) {
+      try {
+        await navigator.clipboard.writeText(tab.url);
+        copyButton.title = '已複製！';
+        setTimeout(() => {
+          copyButton.title = '複製網址';
+        }, 1500);
+      } catch (error) {
+        console.error('複製失敗:', error);
+        copyButton.title = '複製失敗';
+        setTimeout(() => {
+          copyButton.title = '複製網址';
+        }, 1500);
+      }
+    }
+  });
+  titleRow.appendChild(copyButton);
+
+  item.appendChild(titleRow);
+
+  // 備註顯示（如果有）
+  if (tab.note) {
+    const noteRow = document.createElement('div');
+    noteRow.className = 'note-row';
+    const noteText = document.createElement('div');
+    noteText.className = 'tab-note';
+    noteText.textContent = tab.note;
+    noteRow.appendChild(noteText);
+    item.appendChild(noteRow);
+  }
+
+  return item;
 }
 
 /**
