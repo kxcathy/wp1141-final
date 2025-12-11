@@ -10,7 +10,7 @@ const getStatusEl = () => {
 };
 let allLists = [];
 let currentListId = null;
-const collapsedLists = new Set();
+const collapsedLists = new Set(); 
 const collapsedGroups = new Set(); // 收合的群組 
 const viewMode = document.body?.dataset?.view || 'popup';
 const isPageView = viewMode === 'page';
@@ -1526,12 +1526,12 @@ function showNoteEditor(listId, tab, noteTextEl, titleEl = null, location = null
       if (currentTab === 'note') {
         const newNote = noteTextarea.value.trim();
         await updateTabNote(listId, location, newNote);
-        noteTextEl.textContent = newNote;
-        if (newNote) {
-          noteTextEl.classList.remove('tab-note--empty');
-        } else {
-          noteTextEl.classList.add('tab-note--empty');
-        }
+      noteTextEl.textContent = newNote;
+      if (newNote) {
+        noteTextEl.classList.remove('tab-note--empty');
+      } else {
+        noteTextEl.classList.add('tab-note--empty');
+      }
       } else {
         const newTitle = titleInput.value.trim();
         await updateTabTitle(listId, location, newTitle);
@@ -1840,39 +1840,69 @@ function renderShareInfo(resultEl, sharedInfo) {
 
   const copyButton = document.createElement('button');
   copyButton.type = 'button';
-  copyButton.className = 'share-copy-button';
-  copyButton.textContent = '複製';
+  copyButton.className = 'share-copy-button copy-button';
+  copyButton.setAttribute('aria-label', '複製網址');
+  copyButton.title = '複製網址';
+  
+  // 使用 SVG icon
+  const copyIcon = createSVGIcon('public/copy.svg');
+  if (copyIcon) {
+    copyButton.appendChild(copyIcon);
+  } else {
+    copyButton.textContent = '📋'; // 後備方案
+  }
+  
   copyButton.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(sharedInfo.shareUrl);
-      copyButton.textContent = '已複製';
+      copyButton.title = '已複製！';
       setTimeout(() => {
-        copyButton.textContent = '複製';
+        copyButton.title = '複製網址';
       }, 1500);
     } catch {
-      copyButton.textContent = '複製失敗';
+      copyButton.title = '複製失敗';
+      setTimeout(() => {
+        copyButton.title = '複製網址';
+      }, 1500);
     }
   });
   linkWrapper.appendChild(copyButton);
 
   const meta = document.createElement('div');
   meta.className = 'share-info-meta';
-  const parts = [];
+  
+  // 自訂 ID 欄位
+  const customIdCol = document.createElement('div');
+  customIdCol.className = 'share-info-meta-col';
   if (sharedInfo.customId) {
-    parts.push(`自訂 ID：${sharedInfo.customId}`);
+    customIdCol.textContent = `自訂 ID：${sharedInfo.customId}`;
+  } else {
+    customIdCol.textContent = '自訂 ID：-';
   }
+  meta.appendChild(customIdCol);
+  
+  // 發布時間欄位
+  const publishedCol = document.createElement('div');
+  publishedCol.className = 'share-info-meta-col';
   if (sharedInfo.publishedAt) {
-    parts.push(`發布時間：${formatDate(sharedInfo.publishedAt)}`);
+    publishedCol.textContent = `發布時間：${formatDate(sharedInfo.publishedAt)}`;
+  } else {
+    publishedCol.textContent = '發布時間：-';
   }
+  meta.appendChild(publishedCol);
+  
+  // 到期時間欄位
+  const expireCol = document.createElement('div');
+  expireCol.className = 'share-info-meta-col';
   if (sharedInfo.expireTime) {
-    parts.push(`到期：${formatDate(sharedInfo.expireTime)}`);
+    expireCol.textContent = `到期時間：${formatDate(sharedInfo.expireTime)}`;
+  } else {
+    expireCol.textContent = '到期時間：-';
   }
-  meta.textContent = parts.join('｜');
+  meta.appendChild(expireCol);
 
   infoText.appendChild(linkWrapper);
-  if (parts.length > 0) {
-    infoText.appendChild(meta);
-  }
+  infoText.appendChild(meta);
 
   resultEl.appendChild(infoText);
   resultEl.style.color = '#0f172a';
@@ -1944,13 +1974,16 @@ async function updateSharedList(listId, resultEl, button) {
       throw new Error(result?.error || '更新失敗');
     }
 
-    setShareStatusEl(resultEl, '清單已更新');
+    showToast('清單已更新', 'success');
   } catch (error) {
     const message = error instanceof Error ? error.message : '更新失敗';
-    setShareStatusEl(resultEl, message, true);
+    showToast(message, 'error');
   } finally {
     if (button) button.disabled = false;
+    // 如果 resultEl 存在，更新分享資訊顯示（已分享狀態）
+    if (resultEl) {
     renderShareInfo(resultEl, list.sharedInfo);
+    }
   }
 }
 
@@ -1999,6 +2032,8 @@ function createSVGIcon(svgPath, fillColor = 'currentColor') {
     'public/copy.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="' + fillColor + '"><path d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h167q11-35 43-57.5t70-22.5q40 0 71.5 22.5T594-840h166q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm0-80h560v-560h-80v120H280v-120h-80v560Zm280-560q17 0 28.5-11.5T520-800q0-17-11.5-28.5T480-840q-17 0-28.5 11.5T440-800q0 17 11.5 28.5T480-760Z"/></svg>',
     'public/delete.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="' + fillColor + '"><path d="M280-120q-33 0-56.5-23.5T200-200v-520h-40v-80h200v-40h240v40h200v80h-40v520q0 33-23.5 56.5T680-120H280Zm400-600H280v520h400v-520ZM360-280h80v-360h-80v360Zm160 0h80v-360h-80v360ZM280-720v520-520Z"/></svg>',
     'public/note.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="' + fillColor + '"><path d="M200-200h57l391-391-57-57-391 391v57Zm-80 80v-170l528-527q12-11 26.5-17t30.5-6q16 0 31 6t26 18l55 56q12 11 17.5 26t5.5 30q0 16-5.5 30.5T817-647L290-120H120Zm640-584-56-56 56 56Zm-141 85-28-29 57 57-29-28Z"/></svg>',
+    'public/share.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M680-80q-50 0-85-35t-35-85q0-6 3-28L282-392q-16 15-37 23.5t-45 8.5q-50 0-85-35t-35-85q0-50 35-85t85-35q24 0 45 8.5t37 23.5l281-164q-2-7-2.5-13.5T560-760q0-50 35-85t85-35q50 0 85 35t35 85q0 50-35 85t-85 35q-24 0-45-8.5T598-672L317-508q2 7 2.5 13.5t.5 14.5q0 8-.5 14.5T317-452l281 164q16-15 37-23.5t45-8.5q50 0 85 35t35 85q0 50-35 85t-85 35Zm0-80q17 0 28.5-11.5T720-200q0-17-11.5-28.5T680-240q-17 0-28.5 11.5T640-200q0 17 11.5 28.5T680-160ZM200-440q17 0 28.5-11.5T240-480q0-17-11.5-28.5T200-520q-17 0-28.5 11.5T160-480q0 17 11.5 28.5T200-440Zm480-280q17 0 28.5-11.5T720-760q0-17-11.5-28.5T680-800q-17 0-28.5 11.5T640-760q0 17 11.5 28.5T680-720Zm0 520ZM200-480Zm480-280Z"/></svg>',
+    'public/add.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M440-440H200v-80h240v-240h80v240h240v80H520v240h-80v-240Z"/></svg>',
     'public/manager.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M160-240v-480 480Zm0 80q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h240l80 80h320q33 0 56.5 23.5T880-640v132q-19-8-39.5-10.5t-40.5.5v-122H447l-80-80H160v480h324l-4 4v76H160Zm400 80v-123l221-220q9-9 20-13t22-4q12 0 23 4.5t20 13.5l37 37q8 9 12.5 20t4.5 22q0 11-4 22.5T903-300L683-80H560Zm300-263-37-37 37 37ZM620-140h38l121-122-18-19-19-18-122 121v38Zm141-141-19-18 37 37-18-19Z"/></svg>'
   };
 
@@ -2292,7 +2327,14 @@ async function publishListFor(listId, publishOptions, resultEl, button) {
       }
     );
 
+    // 如果 resultEl 存在，更新分享資訊顯示（已分享狀態）
+    if (resultEl) {
     renderShareInfo(resultEl, shareData);
+    } else {
+      // 使用 toast 顯示成功訊息
+      showToast('清單已成功發布', 'success');
+    }
+    
     if (button) {
       button.textContent = '重新發布';
     }
@@ -2389,6 +2431,173 @@ function createCustomIdEditor(list) {
   wrapper.appendChild(controls);
   wrapper.appendChild(message);
   return wrapper;
+}
+
+// 顯示自訂 ID 編輯彈窗
+function showCustomIdEditor(list) {
+  // 如果已經有彈出視窗，先移除
+  const existingModal = document.querySelector('.custom-id-editor-modal');
+  if (existingModal) {
+    existingModal.closest('.modal-overlay')?.remove();
+  }
+
+  // 建立遮罩層
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+
+  // 建立彈出視窗
+  const modal = document.createElement('div');
+  modal.className = 'custom-id-editor-modal note-editor-modal';
+
+  // 標題行（標題和說明文字在同一行）
+  const titleRow = document.createElement('div');
+  titleRow.className = 'modal-title-row';
+  titleRow.style.display = 'flex';
+  titleRow.style.justifyContent = 'space-between';
+  titleRow.style.alignItems = 'center';
+  titleRow.style.marginBottom = '16px';
+  
+  const title = document.createElement('h3');
+  title.className = 'modal-title';
+  title.textContent = '編輯自訂 ID';
+  title.style.margin = '0';
+  titleRow.appendChild(title);
+
+  // 說明文字
+  const description = document.createElement('div');
+  description.className = 'modal-description';
+  description.textContent = `${list.name || '未命名清單'}`;
+  description.style.margin = '0';
+  description.style.padding = '4px 8px';
+  description.style.background = '#eff6ff';
+  description.style.borderRadius = '4px';
+  description.style.fontSize = '0.9rem';
+  description.style.color = '#1e40af';
+  titleRow.appendChild(description);
+  
+  modal.appendChild(titleRow);
+
+  // 輸入框容器
+  const inputContainer = document.createElement('div');
+  inputContainer.className = 'note-editor-input-container';
+
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'tab-editor-input';
+  input.value = list.sharedInfo?.customId || '';
+  input.placeholder = '例如：my-list';
+  inputContainer.appendChild(input);
+  modal.appendChild(inputContainer);
+
+  // 操作按鈕
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+
+  const confirmBtn = document.createElement('button');
+  confirmBtn.type = 'button';
+  confirmBtn.className = 'modal-button modal-button-primary';
+  confirmBtn.textContent = '確定';
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'modal-button modal-button-cancel';
+  cancelBtn.textContent = '取消';
+
+  // 儲存原始值
+  const originalCustomId = list.sharedInfo?.customId || '';
+
+  // 關閉彈出視窗的函數
+  const closeModal = () => {
+    overlay.remove();
+    document.removeEventListener('keydown', handleEscKey);
+  };
+
+  confirmBtn.addEventListener('click', async () => {
+    const value = input.value.trim();
+    if (value && !/^[A-Za-z0-9_-]+$/.test(value)) {
+      showToast('自訂 ID 僅能包含字母、數字、連字號(-)、底線(_)', 'error');
+      return;
+    }
+    
+    confirmBtn.disabled = true;
+    try {
+      const response = await fetch(`${getShareApiUrl()}/${list.sharedInfo.randomId}/custom-id`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ customId: value }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result?.error || '更新失敗');
+      }
+      list.sharedInfo.customId = value;
+      const listIndex = allLists.findIndex((l) => l.id === list.id);
+      if (listIndex !== -1) {
+        allLists[listIndex] = { ...list };
+      }
+      chrome.runtime.sendMessage(
+        {
+          type: 'mark-shared-info',
+          listId: list.id,
+          sharedInfo: list.sharedInfo,
+        },
+        (response) => {
+          if (chrome.runtime.lastError) {
+            console.error('Failed to persist custom ID:', chrome.runtime.lastError);
+          } else if (response?.status !== 'ok') {
+            console.error('Failed to persist custom ID:', response?.message);
+          }
+        }
+      );
+      showToast('自訂 ID 已更新', 'success');
+      // 重新渲染分享資訊
+      const shareInfoEl = document.querySelector(`.share-info-container`);
+      if (shareInfoEl) {
+        renderShareInfo(shareInfoEl, list.sharedInfo);
+      }
+      closeModal();
+      // 重新渲染清單以更新顯示
+      await fetchAllLists();
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '更新失敗', 'error');
+      confirmBtn.disabled = false;
+    }
+  });
+
+  cancelBtn.addEventListener('click', () => {
+    input.value = originalCustomId;
+    closeModal();
+  });
+
+  actions.appendChild(confirmBtn);
+  actions.appendChild(cancelBtn);
+  modal.appendChild(actions);
+
+  overlay.appendChild(modal);
+  document.body.appendChild(overlay);
+
+  // ESC 鍵關閉
+  const handleEscKey = (e) => {
+    if (e.key === 'Escape') {
+      input.value = originalCustomId;
+      closeModal();
+    }
+  };
+  document.addEventListener('keydown', handleEscKey);
+
+  // 點擊遮罩層關閉
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) {
+      input.value = originalCustomId;
+      closeModal();
+    }
+  });
+
+  // 自動聚焦到輸入框
+  setTimeout(() => {
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }, 100);
 }
 
 function renderGroupsForList(list, isCurrentList = false) {
@@ -3607,111 +3816,112 @@ function createShareControls(list) {
   // 創建按鈕
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'add-entry-button';
+  button.className = 'add-entry-button share-list-button';
   const shareIsActive = hasActiveShare(list.sharedInfo);
-  button.textContent = shareIsActive ? '顯示分享資訊' : '分享清單';
+  
+  // 添加 SVG icon
+  const shareIcon = createSVGIcon('public/share.svg');
+  if (shareIcon) {
+    button.appendChild(shareIcon);
+  }
+  
+  // 添加文字
+  const buttonText = document.createElement('span');
+  buttonText.textContent = shareIsActive ? '顯示分享資訊' : '分享清單';
+  button.appendChild(buttonText);
   
   // 創建可展開的面板
   const panel = document.createElement('div');
   panel.className = 'share-controls';
   panel.style.display = 'none'; // 預設隱藏
   
-  const statusEl = document.createElement('div');
-  statusEl.className = 'share-status';
-  statusEl.dataset.listId = list.id;
+  // 移除 statusEl，改用 toast 顯示所有訊息
+  // const statusEl = document.createElement('div');
+  // statusEl.className = 'share-status';
+  // statusEl.dataset.listId = list.id;
 
   // 切換展開/收合
   const togglePanel = () => {
     const isVisible = panel.style.display !== 'none';
     panel.style.display = isVisible ? 'none' : 'block';
+    // 更新按鈕文字（icon 保持不變）
+    const buttonText = button.querySelector('span');
+    if (buttonText) {
     if (shareIsActive) {
-      button.textContent = isVisible ? '顯示分享資訊' : '顯示分享資訊';
+        buttonText.textContent = '顯示分享資訊';
     } else {
-      button.textContent = isVisible ? '分享清單' : '分享清單';
+        buttonText.textContent = '分享清單';
+      }
     }
     
     // 只有在面板打開時才檢查並顯示過期訊息
     if (!isVisible && !shareIsActive) {
       // 面板剛被打開，檢查是否有過期的分享資訊
       if (list.sharedInfo && list.sharedInfo.expireTime && list.sharedInfo.expireTime <= Date.now()) {
-        setShareStatusEl(statusEl, '上次分享已過期，請重新發布');
+        showToast('上次分享已過期，請重新發布', 'info');
       }
     }
   };
 
   button.addEventListener('click', () => {
-    togglePanel();
-  });
-
-  // 取消按鈕
-  const cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.textContent = '取消';
-  cancelBtn.className = 'share-cancel-button';
-  cancelBtn.addEventListener('click', () => {
-    // 清空所有輸入框
-    if (!shareIsActive) {
-      // 未分享狀態：清空期限和自訂 ID 輸入框
-      const dayInput = panel.querySelector('input[aria-label="天數"]');
-      const hourInput = panel.querySelector('input[aria-label="小時數"]');
-      const minuteInput = panel.querySelector('input[aria-label="分鐘數"]');
-      const customInput = panel.querySelector('.share-field input[type="text"]');
-      
-      if (dayInput) dayInput.value = '';
-      if (hourInput) hourInput.value = '';
-      if (minuteInput) minuteInput.value = '';
-      if (customInput) customInput.value = '';
-    } else {
-      // 已分享狀態：恢復自訂 ID 編輯器的輸入框到預設值（當前的自訂 ID）
-      const customIdInput = panel.querySelector('.custom-id-controls input');
-      if (customIdInput && list.sharedInfo) {
-        customIdInput.value = list.sharedInfo.customId || '';
-      }
-    }
-    
-    // 收合面板
-    panel.style.display = 'none';
     if (shareIsActive) {
-      button.textContent = '顯示分享資訊';
+      // 已分享：顯示分享資訊（保持原有展開/收合邏輯）
+      togglePanel();
     } else {
-      button.textContent = '分享清單';
+      // 未分享：顯示發布彈窗
+      showShareModal();
     }
   });
+  
+  // 顯示發布彈窗
+  const showShareModal = () => {
+    // 如果已經有彈出視窗，先移除
+    const existingModal = document.querySelector('.share-publish-modal');
+    if (existingModal) {
+      existingModal.closest('.modal-overlay')?.remove();
+    }
 
-  if (shareIsActive) {
-    // 已分享：顯示分享資訊
-    renderShareInfo(statusEl, list.sharedInfo);
+    // 建立遮罩層
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
 
-    const actionRow = document.createElement('div');
-    actionRow.className = 'share-actions share-actions--info';
-    const rightCol = document.createElement('div');
-    rightCol.className = 'secondary-actions secondary-actions--stack';
+    // 建立彈出視窗
+    const modal = document.createElement('div');
+    modal.className = 'share-publish-modal add-entry-modal';
 
-    const updateBtn = document.createElement('button');
-    updateBtn.type = 'button';
-    updateBtn.textContent = '更新內容';
-    updateBtn.addEventListener('click', () => {
-      updateSharedList(list.id, statusEl, updateBtn);
-    });
-
-    rightCol.appendChild(updateBtn);
-    rightCol.appendChild(createCustomIdEditor(list));
-    actionRow.appendChild(rightCol);
+    // 標題行（標題和說明文字在同一行）
+    const titleRow = document.createElement('div');
+    titleRow.className = 'modal-title-row';
+    titleRow.style.display = 'flex';
+    titleRow.style.justifyContent = 'space-between';
+    titleRow.style.alignItems = 'center';
+    titleRow.style.marginBottom = '16px';
     
-    panel.appendChild(statusEl);
-    panel.appendChild(actionRow);
+    const title = document.createElement('h3');
+    title.className = 'modal-title';
+    title.textContent = '發布清單';
+    title.style.margin = '0';
+    titleRow.appendChild(title);
+
+    // 說明文字
+    const description = document.createElement('div');
+    description.className = 'modal-description';
+    description.textContent = `${list.name || '未命名清單'}`;
+    description.style.margin = '0';
+    description.style.padding = '4px 8px';
+    description.style.background = '#eff6ff';
+    description.style.borderRadius = '4px';
+    description.style.fontSize = '0.9rem';
+    description.style.color = '#1e40af';
+    titleRow.appendChild(description);
     
-    // 在最下方添加取消按鈕
-    const cancelRow = document.createElement('div');
-    cancelRow.className = 'share-cancel-row';
-    cancelRow.appendChild(cancelBtn);
-    panel.appendChild(cancelRow);
-  } else {
-    // 未分享：顯示發布表單
+    modal.appendChild(titleRow);
+
+    // 有效期限欄位
     const durationField = document.createElement('div');
     durationField.className = 'share-field duration-group';
     const durationLabel = document.createElement('label');
-    durationLabel.textContent = '有效期限';
+    durationLabel.textContent = '有效期限：至少輸入一個欄位';
     durationField.appendChild(durationLabel);
 
     const durationInputsWrap = document.createElement('div');
@@ -3726,6 +3936,7 @@ function createShareControls(list) {
       input.inputMode = 'numeric';
       input.placeholder = '0';
       input.setAttribute('aria-label', ariaLabel);
+      input.className = 'share-controls input';
       const suffix = document.createElement('span');
       suffix.className = 'duration-unit';
       suffix.textContent = unitLabel;
@@ -3742,72 +3953,136 @@ function createShareControls(list) {
     durationInputsWrap.appendChild(hourWrapper);
     durationInputsWrap.appendChild(minuteWrapper);
 
-    const durationHint = document.createElement('small');
-    durationHint.textContent = '至少輸入一項數字即可，預設為七天';
 
     durationField.appendChild(durationInputsWrap);
-    durationField.appendChild(durationHint);
+    modal.appendChild(durationField);
 
+    // 自訂 ID 欄位
     const customField = document.createElement('div');
-    customField.className = 'share-field';
+    customField.className = 'share-field custom-id-field';
     const customLabel = document.createElement('label');
-    customLabel.textContent = '自訂 ID（可選）';
+    customLabel.textContent = '自訂 ID（可選）：僅可包含字母、數字、連字號(-)、底線(_)';
     const customInput = document.createElement('input');
     customInput.type = 'text';
     customInput.placeholder = '例如：my-list';
-    const customHint = document.createElement('small');
-    customHint.textContent = '僅可包含字母、數字、連字號(-)、底線(_)';
+    customInput.className = 'share-controls input';
+
     customField.appendChild(customLabel);
     customField.appendChild(customInput);
-    customField.appendChild(customHint);
+    modal.appendChild(customField);
+
+    // 操作按鈕
+    const actions = document.createElement('div');
+    actions.className = 'modal-actions';
 
     const publishBtn = document.createElement('button');
     publishBtn.type = 'button';
+    publishBtn.className = 'modal-button modal-button-primary';
     publishBtn.textContent = '發布清單';
-    publishBtn.addEventListener('click', () => {
+    
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'modal-button modal-button-cancel';
+    cancelBtn.textContent = '取消';
+
+    const closeModal = () => {
+      overlay.remove();
+      document.removeEventListener('keydown', handleEscKey);
+    };
+
+    publishBtn.addEventListener('click', async () => {
       const customDuration = parseDurationInputs(dayInput.value, hourInput.value, minuteInput.value);
       const customId = customInput.value.trim();
-      const statusTarget = statusElFor(list.id);
 
       if (!customDuration.valid) {
-        setShareStatusEl(statusTarget, '請輸入有效的天/小時/分鐘數，至少一個需要大於 0', true);
+        showToast('請輸入有效的天/小時/分鐘數，至少一個需要大於 0', 'error');
         return;
       }
 
-      publishListFor(
-        list.id,
-        {
-          expireDuration: customDuration.durationText,
-          customId,
-        },
-        statusTarget,
-        publishBtn
-      );
+      publishBtn.disabled = true;
+      
+      try {
+        await publishListFor(
+          list.id,
+          {
+            expireDuration: customDuration.durationText,
+            customId,
+          },
+          null,
+          publishBtn
+        );
+        closeModal();
+        // 重新渲染清單以更新按鈕狀態
+        await fetchAllLists();
+      } catch (error) {
+        publishBtn.disabled = false;
+      }
     });
 
-    const actionRow = document.createElement('div');
-    actionRow.className = 'share-actions';
-    const primaryActions = document.createElement('div');
-    primaryActions.className = 'primary-actions';
-    primaryActions.appendChild(customField);
-    const secondaryActions = document.createElement('div');
-    secondaryActions.className = 'secondary-actions';
-    
-    // 左邊是發布清單，右邊是取消
-    const buttonGroup = document.createElement('div');
-    buttonGroup.className = 'share-button-group';
-    buttonGroup.appendChild(publishBtn);
-    buttonGroup.appendChild(cancelBtn);
-    secondaryActions.appendChild(buttonGroup);
-    
-    actionRow.appendChild(primaryActions);
-    actionRow.appendChild(secondaryActions);
+    cancelBtn.addEventListener('click', closeModal);
 
-    panel.appendChild(durationField);
+    actions.appendChild(publishBtn);
+    actions.appendChild(cancelBtn);
+    modal.appendChild(actions);
+
+    overlay.appendChild(modal);
+    document.body.appendChild(overlay);
+
+    // ESC 鍵關閉
+    const handleEscKey = (e) => {
+      if (e.key === 'Escape') {
+        closeModal();
+      }
+    };
+    document.addEventListener('keydown', handleEscKey);
+
+    // 點擊遮罩層關閉
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) {
+        closeModal();
+      }
+    });
+
+    // 自動聚焦第一個輸入框
+    dayInput.focus();
+  };
+
+  if (shareIsActive) {
+    // 已分享：顯示分享資訊
+    const shareInfoEl = document.createElement('div');
+    shareInfoEl.className = 'share-info-container';
+    renderShareInfo(shareInfoEl, list.sharedInfo);
+
+    const actionRow = document.createElement('div');
+    actionRow.className = 'share-actions share-actions--info';
+    actionRow.style.display = 'flex';
+    actionRow.style.gap = '8px';
+
+    const updateBtn = document.createElement('button');
+    updateBtn.type = 'button';
+    updateBtn.className = 'merge-list-button';
+    updateBtn.textContent = '更新內容';
+    updateBtn.style.flex = '1';
+    updateBtn.addEventListener('click', () => {
+      updateSharedList(list.id, null, updateBtn);
+    });
+
+    const updateCustomIdBtn = document.createElement('button');
+    updateCustomIdBtn.type = 'button';
+    updateCustomIdBtn.className = 'merge-list-button';
+    updateCustomIdBtn.textContent = '更新自訂ID';
+    updateCustomIdBtn.style.flex = '1';
+    updateCustomIdBtn.addEventListener('click', () => {
+      showCustomIdEditor(list);
+    });
+
+    actionRow.appendChild(updateBtn);
+    actionRow.appendChild(updateCustomIdBtn);
+    
+    panel.appendChild(shareInfoEl);
     panel.appendChild(actionRow);
-    // 移除這裡的過期檢查，改為在面板打開時才檢查（見 togglePanel 函數）
-    panel.appendChild(statusEl);
   }
+  // 未分享狀態下，發布表單在彈窗中創建，不需要添加到 panel
 
   wrapper.appendChild(button);
   wrapper.appendChild(panel);
@@ -4399,18 +4674,18 @@ function showDuplicateRemovalModal(result, targetListId) {
 
     // 在目標清單中的位置（只在分組時顯示）
     if (dup.targetLocation.locationType !== 'ungrouped') {
-      const targetLocation = document.createElement('div');
-      targetLocation.className = 'duplicate-location';
-      targetLocation.style.fontSize = '0.85rem';
-      targetLocation.style.color = '#64748b';
-      
-      let locationText = '位置：';
+    const targetLocation = document.createElement('div');
+    targetLocation.className = 'duplicate-location';
+    targetLocation.style.fontSize = '0.85rem';
+    targetLocation.style.color = '#64748b';
+    
+    let locationText = '位置：';
       if (dup.targetLocation.locationType === 'group' && dup.targetGroupName) {
-        locationText += dup.targetGroupName;
-      } else {
-        locationText += '群組中';
-      }
-      targetLocation.textContent = locationText;
+      locationText += dup.targetGroupName;
+    } else {
+      locationText += '群組中';
+    }
+    targetLocation.textContent = locationText;
       titleRow.appendChild(targetLocation);
     }
     
@@ -5380,7 +5655,7 @@ function scrollToGroupItem(listId, groupId) {
   
   const groupHeader = document.querySelector(`.group-header[data-group-id="${groupId}"]`);
   if (groupHeader) {
-    // 滾動到群組位置，留出一些頂部空間
+    // 使用 scrollIntoView，讓瀏覽器自動處理 CSS 的 scroll-margin-top
     groupHeader.scrollIntoView({ behavior: 'smooth', block: 'start' });
     return;
   }
@@ -5629,7 +5904,7 @@ function renderAllLists() {
     
     // 暫存清單不顯示刪除按鈕
     if (!isStashList(list)) {
-      actionsContainer.appendChild(createDeleteListButton(list, listSection));
+    actionsContainer.appendChild(createDeleteListButton(list, listSection));
     }
     
     // 在 popup 中隱藏「移除重複項目」和「合併清單」按鈕，在 HTML 頁面中顯示
@@ -5637,7 +5912,7 @@ function renderAllLists() {
       actionsContainer.appendChild(createRemoveDuplicatesButton(list, listSection));
       // 暫存清單不顯示合併按鈕
       if (!isStashList(list)) {
-        actionsContainer.appendChild(createMergeListButton(list, listSection));
+      actionsContainer.appendChild(createMergeListButton(list, listSection));
       }
     }
     // 「開啟清單」按鈕在 popup 和 HTML 頁面中都顯示
@@ -5679,7 +5954,18 @@ function createAddEntryButton(listSection, list) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'add-entry-button';
-  button.textContent = '+ 新增分頁';
+  
+  // 添加 SVG icon
+  const addIcon = createSVGIcon('public/add.svg');
+  if (addIcon) {
+    button.appendChild(addIcon);
+  }
+  
+  // 添加文字
+  const buttonText = document.createElement('span');
+  buttonText.textContent = '新增分頁';
+  button.appendChild(buttonText);
+  
   button.addEventListener('click', () => {
     if (activeAddFormSection === listSection) {
       removeActiveAddForm();
@@ -5695,7 +5981,17 @@ function createAddEntryButton(listSection, list) {
     const addGroupButton = document.createElement('button');
     addGroupButton.type = 'button';
     addGroupButton.className = 'add-entry-button';
-    addGroupButton.textContent = '+ 新增群組';
+    
+    // 添加 SVG icon
+    const addGroupIcon = createSVGIcon('public/add.svg');
+    if (addGroupIcon) {
+      addGroupButton.appendChild(addGroupIcon);
+    }
+    
+    // 添加文字
+    const addGroupText = document.createElement('span');
+    addGroupText.textContent = '新增群組';
+    addGroupButton.appendChild(addGroupText);
     addGroupButton.addEventListener('click', async () => {
       try {
         await createNewGroup(list.id);
@@ -5720,8 +6016,8 @@ function removeActiveAddForm() {
         document.removeEventListener('keydown', activeAddForm.handleEscKey);
       }
     } else {
-      activeAddForm.remove();
-    }
+    activeAddForm.remove();
+  }
   }
 
   activeAddForm = null;
@@ -5964,7 +6260,7 @@ function showAddEntryForm(listSection, list) {
   form.appendChild(urlInputContainer);
   form.appendChild(bookmarkSelectorContainer);
   form.appendChild(actions);
-  
+
   modal.appendChild(form);
 
   // 點擊遮罩層關閉
@@ -5992,7 +6288,7 @@ function showAddEntryForm(listSection, list) {
   
   // 自動聚焦到輸入框
   setTimeout(() => {
-    urlInput.focus();
+  urlInput.focus();
   }, 100);
 
   // 將 selectedBookmarks 和 updateConfirmButtonState 綁定到 form，方便書籤選擇器存取
