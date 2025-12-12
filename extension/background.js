@@ -122,7 +122,18 @@ function getCurrentList() {
 }
 
 async function saveState() {
-  await persistState({ lists, currentListId });
+  // 清理暫存清單的舊 tabs 屬性，確保只保存 ungroupedTabs
+  const cleanedLists = lists.map((list) => {
+    const isStash = list.id === STASH_LIST_ID || list.isStash === true;
+    if (isStash && list.tabs) {
+      // 移除舊的 tabs 屬性，只保留 ungroupedTabs
+      const { tabs, ...listWithoutTabs } = list;
+      return listWithoutTabs;
+    }
+    return list;
+  });
+  
+  await persistState({ lists: cleanedLists, currentListId });
 }
 
 const stateInitialization = loadState().then(async (state) => {
@@ -134,8 +145,10 @@ const stateInitialization = loadState().then(async (state) => {
       if (isStash) {
         // 如果暫存清單還有舊的 tabs 結構，遷移到 ungroupedTabs
         if (list.tabs && (!list.ungroupedTabs || list.ungroupedTabs.length === 0)) {
+          // 使用解構排除 tabs 屬性，避免保留舊數據
+          const { tabs, ...listWithoutTabs } = list;
           return {
-            ...list,
+            ...listWithoutTabs,
             sharedInfo: list.sharedInfo || null,
             isStash: true,
             groups: [], // 暫存清單不使用 groups
@@ -146,9 +159,10 @@ const stateInitialization = loadState().then(async (state) => {
             }))
           };
         }
-        // 已經是新結構，確保格式正確
+        // 已經是新結構，確保格式正確，並明確刪除可能存在的 tabs 屬性
+        const { tabs, ...listWithoutTabs } = list;
         return {
-          ...list,
+          ...listWithoutTabs,
           sharedInfo: list.sharedInfo || null,
           isStash: true,
           groups: [], // 暫存清單不使用 groups

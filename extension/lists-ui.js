@@ -286,7 +286,10 @@ if (isPageView) {
 }
 
 document.addEventListener('click', (event) => {
-  if (!event.target.closest('.open-list-control')) {
+  if (!event.target.closest('.open-list-control') && 
+      !event.target.closest('.open-group-control') &&
+      !event.target.closest('.group-color-select-container') &&
+      !event.target.closest('.capture-controls')) {
     closeAllDropdowns();
   }
 });
@@ -2276,7 +2279,9 @@ function createSVGIcon(svgPath, fillColor = 'currentColor') {
     'public/note.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="16px" viewBox="0 -960 960 960" width="16px" fill="' + fillColor + '"><path d="M200-200h57l391-391-57-57-391 391v57Zm-80 80v-170l528-527q12-11 26.5-17t30.5-6q16 0 31 6t26 18l55 56q12 11 17.5 26t5.5 30q0 16-5.5 30.5T817-647L290-120H120Zm640-584-56-56 56 56Zm-141 85-28-29 57 57-29-28Z"/></svg>',
     'public/share.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M680-80q-50 0-85-35t-35-85q0-6 3-28L282-392q-16 15-37 23.5t-45 8.5q-50 0-85-35t-35-85q0-50 35-85t85-35q24 0 45 8.5t37 23.5l281-164q-2-7-2.5-13.5T560-760q0-50 35-85t85-35q50 0 85 35t35 85q0 50-35 85t-85 35q-24 0-45-8.5T598-672L317-508q2 7 2.5 13.5t.5 14.5q0 8-.5 14.5T317-452l281 164q16-15 37-23.5t45-8.5q50 0 85 35t35 85q0 50-35 85t-85 35Zm0-80q17 0 28.5-11.5T720-200q0-17-11.5-28.5T680-240q-17 0-28.5 11.5T640-200q0 17 11.5 28.5T680-160ZM200-440q17 0 28.5-11.5T240-480q0-17-11.5-28.5T200-520q-17 0-28.5 11.5T160-480q0 17 11.5 28.5T200-440Zm480-280q17 0 28.5-11.5T720-760q0-17-11.5-28.5T680-800q-17 0-28.5 11.5T640-760q0 17 11.5 28.5T680-720Zm0 520ZM200-480Zm480-280Z"/></svg>',
     'public/add.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M440-440H200v-80h240v-240h80v240h240v80H520v240h-80v-240Z"/></svg>',
-    'public/manager.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M160-240v-480 480Zm0 80q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h240l80 80h320q33 0 56.5 23.5T880-640v132q-19-8-39.5-10.5t-40.5.5v-122H447l-80-80H160v480h324l-4 4v76H160Zm400 80v-123l221-220q9-9 20-13t22-4q12 0 23 4.5t20 13.5l37 37q8 9 12.5 20t4.5 22q0 11-4 22.5T903-300L683-80H560Zm300-263-37-37 37 37ZM620-140h38l121-122-18-19-19-18-122 121v38Zm141-141-19-18 37 37-18-19Z"/></svg>'
+    'public/manager.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M160-240v-480 480Zm0 80q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h240l80 80h320q33 0 56.5 23.5T880-640v132q-19-8-39.5-10.5t-40.5.5v-122H447l-80-80H160v480h324l-4 4v76H160Zm400 80v-123l221-220q9-9 20-13t22-4q12 0 23 4.5t20 13.5l37 37q8 9 12.5 20t4.5 22q0 11-4 22.5T903-300L683-80H560Zm300-263-37-37 37 37ZM620-140h38l121-122-18-19-19-18-122 121v38Zm141-141-19-18 37 37-18-19Z"/></svg>',
+    'public/color.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M346-140 100-386q-10-10-15-22t-5-25q0-13 5-25t15-22l230-229-106-106 62-65 400 400q10 10 14.5 22t4.5 25q0 13-4.5 25T686-386L440-140q-10 10-22 15t-25 5q-13 0-25-5t-22-15Zm47-506L179-432h428L393-646Zm399 526q-36 0-61-25.5T706-208q0-27 13.5-51t30.5-47l42-54 44 54q16 23 30 47t14 51q0 37-26 62.5T792-120Z"/></svg>',
+    'public/open.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h280v80H200v560h560v-280h80v280q0 33-23.5 56.5T760-120H200Zm188-212-56-56 372-372H560v-80h280v280h-80v-144L388-332Z"/></svg>'
   };
 
   const svgText = svgMap[svgPath];
@@ -2418,6 +2423,111 @@ function removeToast(toast) {
       toastContainer.removeChild(toast);
     }
   }, 300); // 與 CSS transition 時間一致
+}
+
+/**
+ * 顯示確認 Toast（用於刪除操作）
+ * @param {string} message - 確認訊息
+ * @param {Function} onConfirm - 確認回調函數
+ * @param {Function} onCancel - 取消回調函數（可選）
+ * @param {string} confirmText - 確認按鈕文字（預設：'確定'）
+ * @param {string} cancelText - 取消按鈕文字（預設：'取消'）
+ * @returns {HTMLElement} toast 元素
+ */
+function showConfirmToast(message, onConfirm, onCancel = null, confirmText = '確定', cancelText = '取消') {
+  if (!toastContainer) return null;
+
+  // 創建 toast 元素
+  const toast = document.createElement('div');
+  toast.className = 'toast toast--info';
+  
+  // 創建內容容器
+  const contentWrapper = document.createElement('div');
+  contentWrapper.style.display = 'flex';
+  contentWrapper.style.flexDirection = 'column';
+  contentWrapper.style.gap = '12px';
+  contentWrapper.style.width = '100%';
+  
+  // 創建訊息內容
+  const content = document.createElement('div');
+  content.className = 'toast-content';
+  content.style.whiteSpace = 'pre-wrap'; // 支持換行符和自動換行
+  content.textContent = message;
+  contentWrapper.appendChild(content);
+  
+  // 創建按鈕容器
+  const buttonContainer = document.createElement('div');
+  buttonContainer.style.display = 'flex';
+  buttonContainer.style.gap = '8px';
+  buttonContainer.style.justifyContent = 'flex-end';
+  
+  // 創建取消按鈕
+  const cancelBtn = document.createElement('button');
+  cancelBtn.textContent = cancelText;
+  cancelBtn.style.padding = '6px 12px';
+  cancelBtn.style.border = 'none';
+  cancelBtn.style.borderRadius = '4px';
+  cancelBtn.style.background = 'rgba(255, 255, 255, 0.2)';
+  cancelBtn.style.color = '#fff';
+  cancelBtn.style.cursor = 'pointer';
+  cancelBtn.style.fontSize = '0.9rem';
+  cancelBtn.style.fontWeight = '600';
+  cancelBtn.addEventListener('click', () => {
+    removeToast(toast);
+    if (onCancel) {
+      onCancel();
+    }
+  });
+  cancelBtn.addEventListener('mouseenter', () => {
+    cancelBtn.style.background = 'rgba(255, 255, 255, 0.3)';
+  });
+  cancelBtn.addEventListener('mouseleave', () => {
+    cancelBtn.style.background = 'rgba(255, 255, 255, 0.2)';
+  });
+  
+  // 創建確認按鈕
+  const confirmBtn = document.createElement('button');
+  confirmBtn.textContent = confirmText;
+  confirmBtn.style.padding = '6px 12px';
+  confirmBtn.style.border = 'none';
+  confirmBtn.style.borderRadius = '4px';
+  confirmBtn.style.background = '#fff';
+  confirmBtn.style.color = '#ef4444';
+  confirmBtn.style.cursor = 'pointer';
+  confirmBtn.style.fontSize = '0.9rem';
+  confirmBtn.style.fontWeight = '600';
+  confirmBtn.addEventListener('click', async () => {
+    removeToast(toast);
+    if (onConfirm) {
+      await onConfirm();
+    }
+  });
+  confirmBtn.addEventListener('mouseenter', () => {
+    confirmBtn.style.background = '#fee2e2';
+  });
+  confirmBtn.addEventListener('mouseleave', () => {
+    confirmBtn.style.background = '#fff';
+  });
+  
+  buttonContainer.appendChild(cancelBtn);
+  buttonContainer.appendChild(confirmBtn);
+  contentWrapper.appendChild(buttonContainer);
+  
+  toast.appendChild(contentWrapper);
+  
+  // 添加到容器最前面
+  if (toastContainer.firstChild) {
+    toastContainer.insertBefore(toast, toastContainer.firstChild);
+  } else {
+    toastContainer.appendChild(toast);
+  }
+  
+  // 觸發進入動畫
+  requestAnimationFrame(() => {
+    toast.style.opacity = '1';
+  });
+  
+  return toast;
 }
 
 function statusElFor(listId) {
@@ -3126,7 +3236,9 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
   groupDiv.className = 'tab-group';
   groupDiv.dataset.groupId = group.id;
   groupDiv.dataset.dragType = 'group';
-  groupDiv.style.borderColor = getChromeGroupColor(group.color);
+  const groupColor = getChromeGroupColor(group.color);
+  // 設置邊框顏色（帶透明度）
+  groupDiv.style.borderColor = hexToRgba(groupColor, 0.3);
   
   if (isPageView) {
     groupDiv.draggable = true;
@@ -3157,6 +3269,8 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
   groupHeader.className = 'group-header';
   groupHeader.dataset.dragType = 'group';
   groupHeader.dataset.groupId = group.id;
+  // 設置標題區域背景色（與邊框同色，但更淺）
+  groupHeader.style.backgroundColor = hexToRgba(groupColor, 0.1);
   
   if (isPageView) {
     groupHeader.draggable = true;
@@ -3219,8 +3333,18 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
   groupName.className = 'group-name';
   groupName.textContent = group.name;
   if (isPageView) {
-    groupName.contentEditable = true;
+    groupName.contentEditable = false;
+    groupName.addEventListener('click', () => {
+      groupName.contentEditable = true;
+      groupName.focus();
+      const range = document.createRange();
+      range.selectNodeContents(groupName);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    });
     groupName.addEventListener('blur', async () => {
+      groupName.contentEditable = false;
       const newName = groupName.textContent.trim();
       if (newName && newName !== group.name) {
         try {
@@ -3246,16 +3370,16 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
   groupHeader.appendChild(groupName);
 
   if (isPageView) {
-    // 添加顏色選擇下拉選單
-    const colorSelect = createGroupColorSelect(listId, group, groupDiv);
-    groupHeader.appendChild(colorSelect);
-    
     // 添加開啟群組按鈕
     const list = allLists.find((l) => l.id === listId);
     if (list) {
       const openGroupControl = createOpenGroupControl(list, group);
       groupHeader.appendChild(openGroupControl);
     }
+
+    // 添加顏色選擇下拉選單
+    const colorSelect = createGroupColorSelect(listId, group, groupDiv);
+    groupHeader.appendChild(colorSelect);
     
     const deleteButton = document.createElement('button');
     deleteButton.type = 'button';
@@ -3273,13 +3397,9 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
     deleteButton.addEventListener('click', async (e) => {
       e.stopPropagation();
       
-      // 找到群組標題元素作為對話框容器
-      const groupHeader = e.target.closest('.group-header');
-      const container = groupHeader || groupSection;
-      
-      showConfirmationDialog(
-        container,
-        '確定要刪除此群組？此操作將移除群組內所有分頁資料。',
+      const groupName = group.name || '未命名群組';
+      showConfirmToast(
+        `確定要刪除群組「${groupName}」？\n此操作將移除群組內所有分頁資料。`,
         async () => {
           try {
             await deleteGroup(listId, group.id);
@@ -3590,37 +3710,44 @@ function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList, isLastT
   
   deleteButton.addEventListener('click', async (e) => {
     e.stopPropagation();
-    try {
-      // 構建 location 對象
-      const location = groupId && groupId !== 'ungrouped' && groupId !== null
-        ? {
-            locationType: 'group',
-            groupId: groupId,
-            groupIndex: groupIndex,
-            tabIndex: tabIndex
+    
+    const tabTitle = tab.title || tab.url || '未命名分頁';
+    showConfirmToast(
+      `確定要刪除分頁「${tabTitle}」？`,
+      async () => {
+        try {
+          // 構建 location 對象
+          const location = groupId && groupId !== 'ungrouped' && groupId !== null
+            ? {
+                locationType: 'group',
+                groupId: groupId,
+                groupIndex: groupIndex,
+                tabIndex: tabIndex
+              }
+            : {
+                locationType: 'ungrouped',
+                groupId: null,
+                groupIndex: null,
+                tabIndex: tabIndex
+              };
+          
+          const response = await chrome.runtime.sendMessage({ 
+            type: 'delete-tab', 
+            location: location,
+            listId: listId
+          });
+          if (response?.status === 'ok') {
+            await fetchAllLists();
+            showStatus('已刪除分頁', 'success');
+          } else {
+            showStatus('刪除失敗', 'error');
           }
-        : {
-            locationType: 'ungrouped',
-            groupId: null,
-            groupIndex: null,
-            tabIndex: tabIndex
-          };
-      
-      const response = await chrome.runtime.sendMessage({ 
-        type: 'delete-tab', 
-        location: location,
-        listId: listId
-      });
-      if (response?.status === 'ok') {
-        await fetchAllLists();
-        showStatus('已刪除分頁', 'success');
-      } else {
-        showStatus('刪除失敗', 'error');
+        } catch (error) {
+          console.error('刪除失敗:', error);
+          showStatus('無法刪除分頁', 'error');
+        }
       }
-    } catch (error) {
-      console.error('刪除失敗:', error);
-      showStatus('無法刪除分頁', 'error');
-    }
+    );
   });
   titleRow.appendChild(deleteButton);
   
@@ -3652,6 +3779,14 @@ function getChromeGroupColor(color) {
   return colorMap[color] || colorMap.grey;
 }
 
+// 將十六進制顏色轉換為 rgba 格式
+function hexToRgba(hex, alpha) {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 function getChromeGroupColorNames() {
   return ['grey', 'blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange'];
 }
@@ -3675,56 +3810,118 @@ function createGroupColorSelect(listId, group, groupDiv) {
   const container = document.createElement('div');
   container.className = 'group-color-select-container';
   
-  const select = document.createElement('select');
-  select.className = 'group-color-select';
-  select.title = '選擇群組顏色';
-  
   const currentColor = group.color || 'grey';
   const colors = getChromeGroupColorNames();
   
-  colors.forEach((color) => {
-    const option = document.createElement('option');
-    option.value = color;
-    option.dataset.color = color;
-    // 在文字前添加顏色方塊字符，並設置顏色
-    const colorSquare = '■';
-    option.textContent = `${colorSquare} ${getChromeGroupColorLabel(color)}`;
-    option.style.color = getChromeGroupColor(color);
-    option.style.fontWeight = '500';
-    if (color === currentColor) {
-      option.selected = true;
-    }
-    select.appendChild(option);
-  });
+  // 創建按鈕（樣式模仿 delete-button）
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'group-color-select-button';
+  button.title = '選擇群組顏色';
   
-  // 更新選單顯示的顏色指示器
-  const updateColorIndicator = () => {
-    const selectedColor = select.value;
-    select.style.borderLeftColor = getChromeGroupColor(selectedColor);
-    select.style.borderLeftWidth = '4px';
-    select.style.borderLeftStyle = 'solid';
+  // 添加 icon
+  const colorIcon = createSVGIcon('public/color.svg');
+  if (colorIcon) {
+    button.appendChild(colorIcon);
+  }
+  
+  // 更新按鈕顯示（目前不需要，因為只顯示 icon）
+  const updateButtonDisplay = (color) => {
+    // Icon 按鈕不需要更新顯示
   };
   
-  updateColorIndicator();
+  updateButtonDisplay(currentColor);
   
-  select.addEventListener('change', async (e) => {
-    e.stopPropagation();
-    const newColor = select.value;
-    try {
-      await updateGroupColor(listId, group.id, newColor);
-      // 更新群組邊框顏色
-      groupDiv.style.borderColor = getChromeGroupColor(newColor);
-      updateColorIndicator();
-    } catch (error) {
-      console.error('更新群組顏色失敗:', error);
-      showStatus('無法更新群組顏色', 'error');
-      // 恢復原來的選項
-      select.value = currentColor;
-      updateColorIndicator();
-    }
+  // 創建下拉選單
+  const optionsMenu = document.createElement('div');
+  optionsMenu.className = 'group-color-select-options';
+  
+  // 創建選項
+  colors.forEach((color) => {
+    const option = document.createElement('button');
+    option.type = 'button';
+    option.className = 'group-color-select-option';
+    option.dataset.color = color;
+    option.dataset.active = color === currentColor ? 'true' : 'false';
+    
+    // 選項顏色指示器
+    const optionIndicator = document.createElement('span');
+    optionIndicator.className = 'group-color-select-option-indicator';
+    optionIndicator.style.backgroundColor = getChromeGroupColor(color);
+    
+    // 選項標籤
+    const optionLabel = document.createElement('span');
+    optionLabel.textContent = getChromeGroupColorLabel(color);
+    
+    option.appendChild(optionIndicator);
+    option.appendChild(optionLabel);
+    
+    option.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const newColor = color;
+      try {
+        await updateGroupColor(listId, group.id, newColor);
+        // 更新群組邊框顏色（帶透明度）
+        const newGroupColor = getChromeGroupColor(newColor);
+        groupDiv.style.borderColor = hexToRgba(newGroupColor, 0.3);
+        // 更新標題區域背景色
+        const groupHeader = groupDiv.querySelector('.group-header');
+        if (groupHeader) {
+          groupHeader.style.backgroundColor = hexToRgba(newGroupColor, 0.1);
+        }
+        updateButtonDisplay(newColor);
+        // 更新選項的 active 狀態
+        colors.forEach((c) => {
+          const opt = optionsMenu.querySelector(`[data-color="${c}"]`);
+          if (opt) {
+            opt.dataset.active = c === newColor ? 'true' : 'false';
+          }
+        });
+        closeOptions();
+      } catch (error) {
+        console.error('更新群組顏色失敗:', error);
+        showStatus('無法更新群組顏色', 'error');
+      }
+    });
+    
+    optionsMenu.appendChild(option);
   });
   
-  container.appendChild(select);
+  // 下拉選單控制
+  const closeOptions = () => {
+    optionsMenu.classList.remove('is-open');
+    activeDropdowns.delete(optionsMenu);
+  };
+  
+  const openOptions = () => {
+    closeAllDropdowns();
+    // 計算按鈕位置，設置下拉選單位置
+    const buttonRect = button.getBoundingClientRect();
+    optionsMenu.style.top = `${buttonRect.bottom + 4}px`;
+    optionsMenu.style.right = `${window.innerWidth - buttonRect.right}px`;
+    optionsMenu.classList.add('is-open');
+    activeDropdowns.add(optionsMenu);
+  };
+  
+  const toggleOptions = () => {
+    if (optionsMenu.classList.contains('is-open')) {
+      closeOptions();
+      return;
+    }
+    openOptions();
+  };
+  
+  button.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleOptions();
+  });
+  
+  optionsMenu.addEventListener('click', (e) => {
+    e.stopPropagation();
+  });
+  
+  container.appendChild(button);
+  container.appendChild(optionsMenu);
   return container;
 }
 
@@ -3966,30 +4163,37 @@ function renderTabsForList(list, isCurrentList = false) {
     
     deleteButton.addEventListener('click', async (e) => {
       e.stopPropagation();
-      try {
-        // renderTabsForList 處理的是舊格式未分組分頁
-        const location = {
-          locationType: 'ungrouped',
-          groupId: null,
-          groupIndex: null,
-          tabIndex: index
-        };
-        
-        const response = await chrome.runtime.sendMessage({ 
-          type: 'delete-tab', 
-          location: location,
-          listId: listId
-        });
-        if (response?.status === 'ok') {
-          await fetchAllLists();
-          showStatus('已刪除分頁', 'success');
-        } else {
-          showStatus('刪除失敗', 'error');
+      
+      const tabTitle = tab.title || tab.url || '未命名分頁';
+      showConfirmToast(
+        `確定要刪除分頁「${tabTitle}」？`,
+        async () => {
+          try {
+            // renderTabsForList 處理的是舊格式未分組分頁
+            const location = {
+              locationType: 'ungrouped',
+              groupId: null,
+              groupIndex: null,
+              tabIndex: index
+            };
+            
+            const response = await chrome.runtime.sendMessage({ 
+              type: 'delete-tab', 
+              location: location,
+              listId: listId
+            });
+            if (response?.status === 'ok') {
+              await fetchAllLists();
+              showStatus('已刪除分頁', 'success');
+            } else {
+              showStatus('刪除失敗', 'error');
+            }
+          } catch (error) {
+            console.error('刪除失敗:', error);
+            showStatus('無法刪除分頁', 'error');
+          }
         }
-      } catch (error) {
-        console.error('刪除失敗:', error);
-        showStatus('無法刪除分頁', 'error');
-      }
+      );
     });
     titleRow.appendChild(deleteButton);
     
@@ -4456,9 +4660,10 @@ async function deleteSharedListFromDatabase(randomId) {
 }
 
 function showDeleteSharedConfirmation(listSection, listId, randomId, onConfirm, onCancel) {
-  showConfirmationDialog(
-    listSection,
-    '此清單已被分享，是否要刪除被分享的版本？刪除後其他人將無法再存取此分享清單。',
+  const list = allLists.find((l) => l.id === listId);
+  const listName = list?.name || '未命名清單';
+  showConfirmToast(
+    `清單「${listName}」已被分享，是否要刪除被分享的版本？\n刪除後其他人將無法再存取此分享清單。`,
     async () => {
       await onConfirm(listId, randomId);
     },
@@ -4518,12 +4723,11 @@ async function executeListDeletion(listId, listSection) {
   }
 
   if (!listSection) {
-    // 如果找不到 listSection，使用 body 作為容器（fallback）
-    const container = document.body;
+    // 如果找不到 listSection，使用 toast（fallback）
+    const listName = list?.name || '未命名清單';
     await new Promise((resolve) => {
-      showConfirmationDialog(
-        container,
-        '此清單已被分享，是否要刪除被分享的版本？刪除後其他人將無法再存取此分享清單。',
+      showConfirmToast(
+        `清單「${listName}」已被分享，\n是否要刪除被分享的版本？\n刪除後其他人將無法再存取此分享清單。`,
         async () => {
           await handleDeleteWithSharedList(listId, randomId);
           resolve();
@@ -4553,14 +4757,11 @@ async function handleDeleteWithSharedList(listId, randomId) {
   const deleteResult = await deleteSharedListFromDatabase(randomId);
 
   if (!deleteResult.success) {
-    // 找到 listSection 作為容器，如果找不到則使用 body
-    const listSection = document.querySelector(`.list-section[data-list-id="${listId}"]`);
-    const container = listSection || document.body;
-    
+    const list = allLists.find((l) => l.id === listId);
+    const listName = list?.name || '未命名清單';
     await new Promise((resolve) => {
-      showConfirmationDialog(
-        container,
-        `無法刪除分享清單：${deleteResult.error}\n\n是否仍要刪除本地清單？`,
+      showConfirmToast(
+        `無法刪除分享清單「${listName}」：${deleteResult.error}\n\n是否仍要刪除本地清單？`,
         async () => {
           await deleteLocalList(listId);
           resolve();
@@ -4645,9 +4846,10 @@ function showConfirmationDialog(container, message, onConfirm, onCancel = null, 
 }
 
 function showDeleteConfirmation(listSection, listId) {
-  showConfirmationDialog(
-    listSection,
-    '確定要刪除此清單？此操作將移除所有分頁資料。',
+  const list = allLists.find((l) => l.id === listId);
+  const listName = list?.name || '未命名清單';
+  showConfirmToast(
+    `確定要刪除清單「${listName}」？\n此操作將移除清單內所有分頁資料。`,
     async () => {
       await executeListDeletion(listId, listSection);
     }
@@ -4656,36 +4858,32 @@ function showDeleteConfirmation(listSection, listId) {
 
 function createOpenGroupControl(list, group) {
   const container = document.createElement('div');
-  container.className = 'open-list-control';
+  container.className = 'open-group-control';
   let currentMode = 'new';
 
+  // 創建按鈕（樣式模仿 delete-button）
   const openButton = document.createElement('button');
   openButton.type = 'button';
-  openButton.className = 'open-list-main';
-
-  const label = document.createElement('span');
-  label.className = 'open-list-main-label';
-  label.textContent = '開啟群組';
-
-  const modeDisplay = document.createElement('span');
-  modeDisplay.className = 'open-list-mode-display';
+  openButton.className = 'open-group-button';
+  openButton.title = '開啟群組';
+  
+  // 添加 icon
+  const openIcon = createSVGIcon('public/open.svg');
+  if (openIcon) {
+    openButton.appendChild(openIcon);
+  }
 
   const optionsMenu = document.createElement('div');
-  optionsMenu.className = 'open-list-options';
+  optionsMenu.className = 'open-group-options';
 
   const options = [
     { key: 'new', label: '新視窗' },
     { key: 'current', label: '目前視窗' },
   ];
 
-  const updateModeLabel = () => {
-    const option = options.find((item) => item.key === currentMode);
-    modeDisplay.textContent = `${option?.label || '新視窗'} ▾`;
-  };
-
   const setSelectedOption = (mode) => {
     options.forEach((option) => {
-      const optionButton = optionsMenu.querySelector(`.open-list-option[data-mode="${option.key}"]`);
+      const optionButton = optionsMenu.querySelector(`.open-group-option[data-mode="${option.key}"]`);
       if (optionButton) {
         optionButton.dataset.active = option.key === mode ? 'true' : 'false';
       }
@@ -4699,6 +4897,10 @@ function createOpenGroupControl(list, group) {
 
   const openOptions = () => {
     closeAllDropdowns();
+    // 計算按鈕位置，設置下拉選單位置
+    const buttonRect = openButton.getBoundingClientRect();
+    optionsMenu.style.top = `${buttonRect.bottom + 6}px`;
+    optionsMenu.style.right = `${window.innerWidth - buttonRect.right}px`;
     optionsMenu.classList.add('is-open');
     activeDropdowns.add(optionsMenu);
   };
@@ -4711,13 +4913,9 @@ function createOpenGroupControl(list, group) {
     openOptions();
   };
 
-  openButton.addEventListener('click', () => {
-    closeOptions();
-    openGroupByMode(list, group, currentMode);
-  });
-
-  modeDisplay.addEventListener('click', (event) => {
-    event.stopPropagation();
+  // 點擊按鈕顯示選單
+  openButton.addEventListener('click', (e) => {
+    e.stopPropagation();
     toggleOptions();
   });
 
@@ -4728,24 +4926,22 @@ function createOpenGroupControl(list, group) {
   options.forEach((option) => {
     const optionButton = document.createElement('button');
     optionButton.type = 'button';
-    optionButton.className = 'open-list-option';
+    optionButton.className = 'open-group-option';
     optionButton.textContent = option.label;
     optionButton.dataset.mode = option.key;
-    optionButton.addEventListener('click', (event) => {
+    optionButton.addEventListener('click', async (event) => {
       event.stopPropagation();
       currentMode = option.key;
-      updateModeLabel();
       setSelectedOption(option.key);
       closeOptions();
+      // 點擊選項後開啟
+      await openGroupByMode(list, group, currentMode);
     });
     optionsMenu.appendChild(optionButton);
   });
 
-  updateModeLabel();
   setSelectedOption(currentMode);
 
-  openButton.appendChild(label);
-  openButton.appendChild(modeDisplay);
   container.appendChild(openButton);
   container.appendChild(optionsMenu);
   return container;
@@ -6202,6 +6398,7 @@ function renderAllLists() {
   
   if (sortedLists.length === 0) {
     const empty = document.createElement('li');
+    empty.className = 'empty-list-message';
     empty.textContent = '目前沒有已整理的分頁。點擊「建立新清單」開始。';
     listEl.appendChild(empty);
     return;
@@ -7198,10 +7395,14 @@ function renderGroupReadOnly(listId, group, groupIndex, currentWindowUrls) {
   const groupDiv = document.createElement('div');
   groupDiv.className = 'tab-group';
   groupDiv.dataset.groupId = group.id;
-  groupDiv.style.borderColor = getChromeGroupColor(group.color);
+  const groupColor = getChromeGroupColor(group.color);
+  // 設置邊框顏色（帶透明度）
+  groupDiv.style.borderColor = hexToRgba(groupColor, 0.3);
   
   const groupHeader = document.createElement('div');
   groupHeader.className = 'group-header';
+  // 設置標題區域背景色（與邊框同色，但更淺）
+  groupHeader.style.backgroundColor = hexToRgba(groupColor, 0.1);
   
   const groupName = document.createElement('h4');
   groupName.className = 'group-name';

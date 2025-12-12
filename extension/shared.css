@@ -107,6 +107,19 @@ button:disabled {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.empty-list-message {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  color: #64748b;
+  font-size: 0.95rem;
+  padding: 40px 20px;
+  text-align: center;
 }
 
 .list-section {
@@ -1171,6 +1184,81 @@ button:disabled {
   color: #1d4ed8;
 }
 
+.open-group-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.open-group-button {
+  background: transparent;
+  color: #64748b;
+  padding: 0;
+  cursor: pointer;
+  font-size: 0.9rem;
+  line-height: 1.2;
+  flex-shrink: 0;
+  transition: color 0.2s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+}
+
+.open-group-button svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+
+.open-group-button:hover {
+  color: #3b82f6;
+}
+
+.open-group-button:active {
+  color: #2563eb;
+}
+
+.open-group-options {
+  position: fixed;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.2);
+  display: none;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0;
+  z-index: 1000;
+  min-width: 120px;
+}
+
+.open-group-options.is-open {
+  display: flex;
+}
+
+.open-group-option {
+  background: none;
+  border: none;
+  padding: 6px 12px;
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+  font-weight: 600;
+  color: #0f172a;
+  font-size: 0.9rem;
+}
+
+.open-group-option:hover {
+  background: #f1f5f9;
+}
+
+.open-group-option[data-active="true"] {
+  font-weight: 600;
+}
+
 .share-controls .share-field {
   display: flex;
   flex-direction: column;
@@ -1609,9 +1697,10 @@ body[data-view="page"] .group-tail-drop-target.drag-over {
 .tab-group {
   border: 2px solid;
   border-radius: 8px;
-  padding: 12px;
+  padding: 0;
   background: #fff;
   transition: box-shadow 0.2s;
+  overflow: hidden;
 }
 
 .tab-group:hover {
@@ -1632,8 +1721,10 @@ body[data-view="page"] .group-tail-drop-target.drag-over {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 0;
+  padding: 12px;
   padding-bottom: 8px;
+  padding-right: 16px;
   scroll-margin-top: 88px; /* 避開 header，留出空間 */
 }
 
@@ -1665,98 +1756,123 @@ body[data-view="page"] .group-tail-drop-target.drag-over {
 }
 
 .group-name {
-  flex: 1;
-  margin: 0;
   font-size: 1rem;
   font-weight: 600;
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.2s;
   color: #0f172a;
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.group-name:hover {
+  background: #f1f5f9;
+}
+
 .group-name[contenteditable="true"] {
-  outline: 2px solid #2563eb;
-  outline-offset: 2px;
-  border-radius: 4px;
-  padding: 2px 4px;
-  background: #eff6ff;
+  background: #f8fafc;
+  outline: 2px solid #1936c9;
+  outline-offset: -2px;
+  cursor: text;
 }
 
 .group-color-select-container {
   flex-shrink: 0;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
 }
 
-.group-color-select {
-  padding: 4px 8px 4px 12px;
-  border: 1px solid #cbd5e1;
-  border-left: 4px solid;
-  border-radius: 4px;
-  background: #fff;
-  font-size: 0.85rem;
-  color: #0f172a;
+.group-color-select-button {
+  background: transparent;
+  color: #64748b;
+  padding: 0;
   cursor: pointer;
-  transition: all 0.2s;
+  font-size: 0.9rem;
+  line-height: 1.2;
+  flex-shrink: 0;
+  transition: color 0.2s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
 }
 
-.group-color-select:hover {
-  border-color: #94a3b8;
-  background: #f8fafc;
+.group-color-select-button svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
 }
 
-.group-color-select:focus {
-  outline: none;
-  border-color: #2563eb;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+.group-color-select-button:hover {
+  color: #3b82f6;
 }
 
-/* 為下拉選單中的選項添加顏色背景 */
-.group-color-select option {
-  padding: 6px 8px;
+.group-color-select-button:active {
+  color: #2563eb;
+}
+
+.group-color-select-options {
+  position: fixed;
   background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.2);
+  display: none;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0;
+  z-index: 1000;
+  min-width: 120px;
 }
 
-/* 使用 CSS 變量來為每個選項設置顏色（通過 JavaScript 動態設置） */
-.group-color-select option[data-color="grey"] {
-  color: #9AA0A6;
+.group-color-select-options.is-open {
+  display: flex;
 }
 
-.group-color-select option[data-color="blue"] {
-  color: #1A73E8;
+.group-color-select-option {
+  background: none;
+  border: none;
+  padding: 6px 12px;
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: #0f172a;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
-.group-color-select option[data-color="red"] {
-  color: #EA4335;
+.group-color-select-option:hover {
+  background: #f1f5f9;
 }
 
-.group-color-select option[data-color="yellow"] {
-  color: #FCC934;
+.group-color-select-option[data-active='true'] {
+  font-weight: 600;
+  color: #1d4ed8;
 }
 
-.group-color-select option[data-color="green"] {
-  color: #34A853;
-}
-
-.group-color-select option[data-color="pink"] {
-  color: #FB447B;
-}
-
-.group-color-select option[data-color="purple"] {
-  color: #9C27B0;
-}
-
-.group-color-select option[data-color="cyan"] {
-  color: #13B9FD;
-}
-
-.group-color-select option[data-color="orange"] {
-  color: #FF9800;
+.group-color-select-option-indicator {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  flex-shrink: 0;
 }
 
 .tab-group .tabs-container {
   margin: 0;
-  padding: 0;
+  padding: 12px;
+  padding-top: 0;
   list-style: none;
 }
 
