@@ -119,6 +119,8 @@ body {
   gap: 8px;
   pointer-events: none; /* 允許點擊穿透，但 toast 本身可點擊 */
   max-width: 400px;
+  /* 確保容器本身也有平滑過渡 */
+  transition: none;
 }
 
 .toast {
@@ -138,12 +140,16 @@ body {
   position: relative;
   overflow: hidden;
   animation: toast-slide-in 0.3s ease-out;
+  /* 平滑過渡 */
   transition: opacity 0.3s ease-out, transform 0.3s ease-out;
 }
 
 .toast--exiting {
   opacity: 0;
+  /* 底部 toast 向右滑出，不影響其他 toast */
   transform: translateX(100%);
+  /* 使用 pointer-events 確保退出時不可點擊 */
+  pointer-events: none;
 }
 
 /* Toast 進度條 */
@@ -218,15 +224,15 @@ body {
   opacity: 1;
 }
 
-/* Toast 進入動畫（從右側） */
+/* Toast 進入動畫（從上方滑入） */
 @keyframes toast-slide-in {
   from {
     opacity: 0;
-    transform: translateX(100%);
+    transform: translateY(-100%);
   }
   to {
     opacity: 1;
-    transform: translateX(0);
+    transform: translateY(0);
   }
 }
 

@@ -1,0 +1,62 @@
+/* 
+ * 字體定義已移至 load-fonts.js 動態載入
+ * 這樣可以確保在 Chrome Extension 中使用正確的路徑
+ * 
+ * 如果 CSS @font-face 無法正常工作，load-fonts.js 會使用
+ * chrome.runtime.getURL() 來獲取正確的字體文件路徑
+ */
+
+/* 備用：CSS @font-face 定義（如果動態載入失敗） */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('fonts/Inter-Regular.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('fonts/Inter-Medium.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('fonts/Inter-SemiBold.ttf') format('truetype');
+}
+
+/* Noto Sans TC - 明確指定中文字符範圍 */
+/* 文泉驛微米黑 - 簡約輕量的中文字體 */
+@font-face {
+  font-family: 'WenQuanYi Micro Hei';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+4E00-9FFF, U+3400-4DBF, U+20000-2A6DF, U+2A700-2B73F, U+2B740-2B81F, U+2B820-2CEAF, U+F900-FAFF, U+2F800-2FA1F;
+  src: url('fonts/wqy-microhei-Regular.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'WenQuanYi Micro Hei';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  unicode-range: U+4E00-9FFF, U+3400-4DBF, U+20000-2A6DF, U+2A700-2B73F, U+2B740-2B81F, U+2B820-2CEAF, U+F900-FAFF, U+2F800-2FA1F;
+  src: url('fonts/wqy-microhei-Regular.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'WenQuanYi Micro Hei';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  unicode-range: U+4E00-9FFF, U+3400-4DBF, U+20000-2A6DF, U+2A700-2B73F, U+2B740-2B81F, U+2B820-2CEAF, U+F900-FAFF, U+2F800-2FA1F;
+  src: url('fonts/wqy-microhei-Bold.ttf') format('truetype');
+}
+

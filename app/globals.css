@@ -11,9 +11,14 @@ body {
 }
 
 body {
-  font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  /* Modern UI Font Stack: Inter (if available) + System fonts + Simplified Chinese fonts */
+  /* 中文字體優先順序：文泉驛微米黑（已載入，最簡約輕量）> 苹方（Mac）> 微軟雅黑（Win）> 微軟正黑體（保底） */
+  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'WenQuanYi Micro Hei', 'PingFang TC', 'Microsoft YaHei', 'Microsoft JhengHei', sans-serif;
   color: #0f172a;
   background: #f8fafc;
+  /* 優化字體渲染，讓文字在深色背景或小字體時更清晰 */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 a {
