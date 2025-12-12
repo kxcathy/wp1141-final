@@ -3422,13 +3422,31 @@ function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList, isLastT
   const titleRow = document.createElement('div');
   titleRow.className = 'tab-title-row';
 
+  // 添加 favicon icon（取代編號）
+  if (tab.favIconUrl) {
+    const icon = document.createElement('img');
+    icon.className = 'tab-favicon';
+    icon.src = tab.favIconUrl;
+    icon.alt = '';
+    icon.onerror = function() {
+      // 如果 favicon 載入失敗，隱藏 icon
+      this.style.display = 'none';
+    };
+    titleRow.appendChild(icon);
+  } else {
+    // 如果沒有 favicon，顯示一個預設的占位符
+    const iconPlaceholder = document.createElement('span');
+    iconPlaceholder.className = 'tab-favicon tab-favicon--placeholder';
+    titleRow.appendChild(iconPlaceholder);
+  }
+
   // 將分頁名稱改成超連結
   const title = document.createElement('a');
   title.className = 'tab-title';
   title.href = tab.url || '#';
   title.target = '_blank';
   title.rel = 'noreferrer';
-  title.textContent = `${tabIndex + 1}. ${tab.title || '未命名分頁'}`;
+  title.textContent = tab.title || '未命名分頁';
   titleRow.appendChild(title);
 
   // 只在未分組分頁顯示釘選按鈕（移到複製按鈕左邊）
@@ -3791,13 +3809,31 @@ function renderTabsForList(list, isCurrentList = false) {
     const titleRow = document.createElement('div');
     titleRow.className = 'tab-title-row';
 
+    // 添加 favicon icon（取代編號）
+    if (tab.favIconUrl) {
+      const icon = document.createElement('img');
+      icon.className = 'tab-favicon';
+      icon.src = tab.favIconUrl;
+      icon.alt = '';
+      icon.onerror = function() {
+        // 如果 favicon 載入失敗，隱藏 icon
+        this.style.display = 'none';
+      };
+      titleRow.appendChild(icon);
+    } else {
+      // 如果沒有 favicon，顯示一個預設的占位符
+      const iconPlaceholder = document.createElement('span');
+      iconPlaceholder.className = 'tab-favicon tab-favicon--placeholder';
+      titleRow.appendChild(iconPlaceholder);
+    }
+
     // 將分頁名稱改成超連結
     const title = document.createElement('a');
     title.className = 'tab-title';
     title.href = tab.url || '#';
     title.target = '_blank';
     title.rel = 'noreferrer';
-    title.textContent = `${index + 1}. ${tab.title || '未命名分頁'}`;
+    title.textContent = tab.title || '未命名分頁';
     titleRow.appendChild(title);
 
     // 只在未分組分頁顯示釘選按鈕（此函數處理的是舊格式，所有分頁都是未分組的，移到複製按鈕左邊）
@@ -7224,13 +7260,31 @@ function renderTabReadOnly(listId, groupId, tab, tabIndex, isLastTab, groupIndex
   const titleRow = document.createElement('div');
   titleRow.className = 'tab-title-row';
 
+  // 添加 favicon icon（取代編號）
+  if (tab.favIconUrl) {
+    const icon = document.createElement('img');
+    icon.className = 'tab-favicon';
+    icon.src = tab.favIconUrl;
+    icon.alt = '';
+    icon.onerror = function() {
+      // 如果 favicon 載入失敗，隱藏 icon
+      this.style.display = 'none';
+    };
+    titleRow.appendChild(icon);
+  } else {
+    // 如果沒有 favicon，顯示一個預設的占位符
+    const iconPlaceholder = document.createElement('span');
+    iconPlaceholder.className = 'tab-favicon tab-favicon--placeholder';
+    titleRow.appendChild(iconPlaceholder);
+  }
+
   // 分頁名稱（超連結）
   const title = document.createElement('a');
   title.className = 'tab-title';
   title.href = tab.url || '#';
   title.target = '_blank';
   title.rel = 'noreferrer';
-  title.textContent = `${tabIndex + 1}. ${tab.title || '未命名分頁'}`;
+  title.textContent = tab.title || '未命名分頁';
   
   // 如果當前視窗也有這個分頁，highlight
   if (tab.url && currentWindowUrls.has(normalizeUrl(tab.url))) {

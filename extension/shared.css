@@ -721,7 +721,24 @@ button:disabled {
 .tab-title-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+}
+
+.tab-favicon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  object-fit: contain;
+  display: block;
+}
+
+.tab-favicon--placeholder {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  display: inline-block;
+  background: #cbd5e1;
+  border-radius: 2px;
 }
 
 .tab-title {

@@ -512,20 +512,20 @@ function findTabInList(list, url, groupId = null, tabIndex = null) {
   
   // 如果沒有提供 groupId 和 tabIndex，則按原邏輯查找（向後兼容）
   if (groupId === null || groupId === undefined) {
-    // Check groups first
-    for (const group of list.groups || []) {
+  // Check groups first
+  for (const group of list.groups || []) {
       const foundIndex = group.tabs.findIndex((tab) => tab.url === url);
       if (foundIndex !== -1) {
         return { group, tabIndex: foundIndex, tab: group.tabs[foundIndex], isUngrouped: false };
-      }
     }
-    // Check ungrouped tabs
-    if (list.ungroupedTabs) {
+  }
+  // Check ungrouped tabs
+  if (list.ungroupedTabs) {
       const foundIndex = list.ungroupedTabs.findIndex((tab) => tab.url === url);
       if (foundIndex !== -1) {
         return { group: null, tabIndex: foundIndex, tab: list.ungroupedTabs[foundIndex], isUngrouped: true };
-      }
     }
+  }
   }
   
   return null;
@@ -598,8 +598,8 @@ function removeTabByLocation(list, location) {
     // 優先使用 groupIndex（如果提供）
     if (location.groupIndex !== null && location.groupIndex !== undefined) {
       if (!list.groups || location.groupIndex < 0 || location.groupIndex >= list.groups.length) {
-        return false;
-      }
+      return false;
+    }
       group = list.groups[location.groupIndex];
     } else if (location.groupId) {
       // 如果沒有 groupIndex，使用 groupId 查找
@@ -915,7 +915,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             title: tab.title,
             url: tab.url,
             pinned: Boolean(tab.pinned),
-            note: ''
+            note: '',
+            favIconUrl: tab.favIconUrl || null // 添加 favicon URL
           };
 
           if (tab.groupId !== chrome.tabs.TAB_GROUP_ID_NONE && groupMap.has(tab.groupId)) {
@@ -1006,13 +1007,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       // 如果刪除的是未分組分頁，需要更新群組索引
       if (location.locationType === 'ungrouped' && targetList.groups) {
-        targetList.groups.forEach(group => {
-          if (typeof group._insertAfterUngroupedIndex === 'number' && 
+          targetList.groups.forEach(group => {
+            if (typeof group._insertAfterUngroupedIndex === 'number' && 
               group._insertAfterUngroupedIndex > location.tabIndex) {
-            group._insertAfterUngroupedIndex--;
-          }
-        });
-      }
+              group._insertAfterUngroupedIndex--;
+            }
+          });
+        }
 
       saveState()
         .then(async () => {
@@ -2436,7 +2437,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             title: tab.title || '未命名分頁',
             url: normalizedUrl,
             note: '',
-            pinned: Boolean(tab.pinned)
+            pinned: Boolean(tab.pinned),
+            favIconUrl: tab.favIconUrl || null // 添加 favicon URL
           };
 
           if (tab.groupId !== chrome.tabs.TAB_GROUP_ID_NONE && groupMap.has(tab.groupId)) {
