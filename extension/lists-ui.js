@@ -271,18 +271,1466 @@ function clearDragVisuals() {
   }
 }
 
-if (isPageView) {
-  document.addEventListener('dragend', () => {
-    clearDragVisuals();
-  });
-  // 在 document 層級使用捕獲階段監聽 dragover，確保自動捲動始終可用
-  // 即使某些元素阻止了事件冒泡（使用 stopPropagation），這裡也能在事件到達目標元素之前就捕獲到
-  // 使用 passive: true 以提高效能，因為我們不需要阻止預設行為
-  document.addEventListener('dragover', (event) => {
-    if (dragState) {
-      autoScrollDuringDrag(event);
+// ============================================================================
+// 新的拖曳排序系統（使用 Pointer Events，取代 HTML5 Drag & Drop）
+// ============================================================================
+
+// 拖曳狀態結構
+let pointerDragState = {
+  isActive: false,
+  type: null, // 'tab' | 'group'
+  sourceElement: null,
+  sourceListId: null,
+  sourceLocation: null, // { locationType, groupId, tabIndex, ... }
+  startPosition: { x: 0, y: 0 },
+  currentPosition: { x: 0, y: 0 },
+  offset: { x: 0, y: 0 }, // 滑鼠相對於元素的偏移
+  previewElement: null,
+  placeholderElement: null,
+  currentTarget: null,
+  currentInsertIndex: null,
+  currentInsertType: null, // 'before' | 'after' | 'inside'
+  hasMoved: false, // 是否已經移動超過閾值
+  moveThreshold: 5, // 拖曳啟動閾值（像素）
+  pointerId: null, // 記錄 pointer ID，用於釋放 capture
+  originalGroupCollapsedStates: null, // 記錄所有群組的原始收合狀態（Map<groupKey, boolean>）
+  lastPlaceholderTarget: null, // 上次的 placeholder 目標元素（用於穩定性判斷）
+  lastPlaceholderPosition: null, // 上次的 placeholder 插入位置（'before' | 'after'）
+  lastPlaceholderUpdateY: null // 上次更新 placeholder 時的 Y 座標（用於穩定性判斷）
+};
+
+// 全域事件處理器引用（用於清理）
+let globalPointerMoveHandler = null;
+let globalPointerUpHandler = null;
+let globalPointerCancelHandler = null;
+let globalSelectStartHandler = null; // 禁止文字選取的事件處理器
+
+// 碰撞檢測節流（避免過於頻繁的計算）
+let lastCollisionCheckTime = 0;
+const COLLISION_CHECK_THROTTLE = 16; // 約 60fps
+
+// 穩定性閾值（避免 placeholder 在相鄰位置間來回切換）
+const PLACEHOLDER_STABILITY_THRESHOLD = 7; // 需要移動 15px 才會切換位置
+const PLACEHOLDER_HYSTERESIS = 8; // 滯後值：在邊界附近需要移動更遠才會切換
+
+// 自動捲動相關
+let autoScrollAnimationFrame = null; // requestAnimationFrame ID
+let currentScrollSpeed = 0; // 當前滾動速度（像素/幀）
+const AUTO_SCROLL_THRESHOLD = 100; // 觸發自動捲動的邊界距離（像素）
+const AUTO_SCROLL_MAX_SPEED = 20; // 最大滾動速度（像素/幀）
+const AUTO_SCROLL_MIN_SPEED = 2; // 最小滾動速度（像素/幀）
+
+/**
+ * 處理 pointerdown 事件（拖曳開始）
+ * @param {PointerEvent} event - pointerdown 事件
+ * @param {HTMLElement} element - 被拖曳的元素
+ * @param {string} type - 'tab' | 'group'
+ * @param {Object} location - 位置資訊 { locationType, groupId, tabIndex, ... }
+ * @param {string} listId - 清單 ID
+ */
+function handlePointerDown(event, element, type, location, listId) {
+  // 只在 page view 中啟用拖曳
+  if (!isPageView) return;
+  
+  // 避免在按鈕、輸入框等互動元素上觸發拖曳
+  if (event.target.closest('button') || 
+      event.target.closest('input') || 
+      event.target.closest('textarea') ||
+      event.target.closest('a') ||
+      event.target.closest('.group-collapse-button') ||
+      event.target.closest('.delete-button') ||
+      event.target.closest('.group-color-select-container')) {
+    return;
+  }
+
+  // 記錄起始位置
+  const startX = event.clientX;
+  const startY = event.clientY;
+  
+  // 計算滑鼠相對於元素的偏移
+  const rect = element.getBoundingClientRect();
+  const offsetX = startX - rect.left;
+  const offsetY = startY - rect.top;
+
+  // 初始化拖曳狀態
+  pointerDragState = {
+    isActive: false, // 尚未啟動，等待移動超過閾值
+    type: type,
+    sourceElement: element,
+    sourceListId: listId,
+    sourceLocation: location,
+    startPosition: { x: startX, y: startY },
+    currentPosition: { x: startX, y: startY },
+    offset: { x: offsetX, y: offsetY },
+    previewElement: null,
+    placeholderElement: null,
+    currentTarget: null,
+    currentInsertIndex: null,
+    currentInsertType: null,
+    hasMoved: false,
+    moveThreshold: 5,
+    pointerId: event.pointerId,
+    originalGroupCollapsedStates: null,
+    lastPlaceholderTarget: null,
+    lastPlaceholderPosition: null,
+    lastPlaceholderUpdateY: null
+  };
+
+  // 綁定全域事件監聽器
+  globalPointerMoveHandler = handlePointerMove.bind(null, event.pointerId);
+  globalPointerUpHandler = handlePointerUp.bind(null, event.pointerId);
+  globalPointerCancelHandler = handlePointerCancel.bind(null, event.pointerId);
+
+  document.addEventListener('pointermove', globalPointerMoveHandler, { passive: false });
+  document.addEventListener('pointerup', globalPointerUpHandler);
+  document.addEventListener('pointercancel', globalPointerCancelHandler);
+
+  // 立即禁止文字選取（在拖曳開始時就禁止，不等到拖曳啟動）
+  disableTextSelection();
+
+  // 設定 pointer capture（確保後續事件都會被這個元素接收）
+  element.setPointerCapture(event.pointerId);
+}
+
+/**
+ * 處理 pointermove 事件（拖曳過程）
+ * @param {number} pointerId - pointer ID
+ * @param {PointerEvent} event - pointermove 事件
+ */
+function handlePointerMove(pointerId, event) {
+  // 只處理對應的 pointer ID
+  if (event.pointerId !== pointerId) return;
+
+  if (!pointerDragState.sourceElement) {
+    cleanupPointerDrag();
+    return;
+  }
+
+  const currentX = event.clientX;
+  const currentY = event.clientY;
+
+  // 計算移動距離
+  const deltaX = currentX - pointerDragState.startPosition.x;
+  const deltaY = currentY - pointerDragState.startPosition.y;
+  const distance = Math.sqrt(deltaX * deltaX + deltaY * deltaY);
+
+  // 如果尚未啟動拖曳，檢查是否超過閾值
+  if (!pointerDragState.isActive) {
+    if (distance < pointerDragState.moveThreshold) {
+      // 尚未超過閾值，不啟動拖曳
+      return;
     }
-  }, { capture: true, passive: true });
+    // 超過閾值，啟動拖曳
+    startPointerDrag();
+  }
+
+  // 更新當前位置
+  pointerDragState.currentPosition = { x: currentX, y: currentY };
+  pointerDragState.hasMoved = true;
+
+  // 防止預設行為（例如文字選擇）
+  event.preventDefault();
+
+  // 更新 preview 位置（跟隨滑鼠）
+  if (pointerDragState.previewElement) {
+    updateDragPreviewPosition();
+  }
+
+  // 執行碰撞檢測和 placeholder 更新（使用節流優化效能）
+  const now = Date.now();
+  if (now - lastCollisionCheckTime >= COLLISION_CHECK_THROTTLE) {
+    performCollisionDetection();
+    lastCollisionCheckTime = now;
+  }
+
+  // 觸發自動捲動
+  autoScrollDuringDrag(event);
+}
+
+/**
+ * 更新 drag preview 的位置（跟隨滑鼠）
+ */
+function updateDragPreviewPosition() {
+  if (!pointerDragState.previewElement || !pointerDragState.sourceElement) return;
+
+  const { currentPosition, offset } = pointerDragState;
+  
+  // 計算 preview 的位置（滑鼠位置減去 offset）
+  const left = currentPosition.x - offset.x;
+  const top = currentPosition.y - offset.y;
+  
+  // 更新位置
+  pointerDragState.previewElement.style.left = `${left}px`;
+  pointerDragState.previewElement.style.top = `${top}px`;
+}
+
+/**
+ * 獲取源元素所在的清單容器（groups-container 或 list-section）
+ * @returns {HTMLElement|null}
+ */
+function getSourceListContainer() {
+  if (!pointerDragState.sourceElement) return null;
+  
+  // 嘗試找到 groups-container
+  let container = pointerDragState.sourceElement.closest('.groups-container');
+  if (container) return container;
+  
+  // 如果沒有找到，嘗試找到 list-section
+  container = pointerDragState.sourceElement.closest('.list-section');
+  if (container) return container;
+  
+  // 如果還是沒有，嘗試找到包含 listId 的容器
+  const listId = pointerDragState.sourceListId;
+  if (listId) {
+    container = document.querySelector(`.list-section[data-list-id="${listId}"]`);
+    if (container) return container;
+  }
+  
+  return null;
+}
+
+/**
+ * 獲取所有可拖曳目標元素（用於碰撞檢測）
+ * 只獲取與源元素在同一個清單容器內的元素
+ * @returns {Array<{element: HTMLElement, type: string, location: Object}>}
+ */
+function getAllDraggableTargets() {
+  const targets = [];
+  
+  // 獲取源元素所在的清單容器
+  const sourceContainer = getSourceListContainer();
+  if (!sourceContainer) {
+    // 如果找不到容器，返回空陣列（不允許跨清單拖曳）
+    return targets;
+  }
+  
+  // 只獲取容器內的分頁元素
+  const tabElements = sourceContainer.querySelectorAll('li[data-drag-type="tab"]');
+  tabElements.forEach((element) => {
+    // 跳過被拖曳的原始元素
+    if (element === pointerDragState.sourceElement) return;
+    
+    // 確保元素在源容器內
+    if (!sourceContainer.contains(element)) return;
+    
+    const groupId = element.dataset.groupId;
+    const tabUrl = element.dataset.tabUrl;
+    
+    // 構建 location 對象
+    const location = groupId && groupId !== 'ungrouped' && groupId !== null
+      ? {
+          locationType: 'group',
+          groupId: groupId,
+          tabIndex: null, // 需要從視覺順序中獲取
+          groupIndex: null
+        }
+      : {
+          locationType: 'ungrouped',
+          groupId: null,
+          tabIndex: null, // 需要從視覺順序中獲取
+          groupIndex: null
+        };
+    
+    targets.push({
+      element: element,
+      type: 'tab',
+      location: location,
+      tabUrl: tabUrl
+    });
+  });
+  
+  // 只獲取容器內的群組元素
+  const groupElements = sourceContainer.querySelectorAll('.tab-group[data-drag-type="group"]');
+  groupElements.forEach((element) => {
+    // 跳過被拖曳的原始元素
+    if (element === pointerDragState.sourceElement) return;
+    
+    // 確保元素在源容器內
+    if (!sourceContainer.contains(element)) return;
+    
+    const groupId = element.dataset.groupId;
+    
+    targets.push({
+      element: element,
+      type: 'group',
+      location: {
+        locationType: 'group',
+        groupId: groupId
+      },
+      groupId: groupId
+    });
+  });
+  
+  // 獲取空群組的 drop target 區域
+  const emptyGroupDropTargets = sourceContainer.querySelectorAll('.empty-group-drop-target[data-drag-type="group-empty"]');
+  emptyGroupDropTargets.forEach((element) => {
+    // 跳過被拖曳的原始元素
+    if (element === pointerDragState.sourceElement) return;
+    
+    // 確保元素在源容器內
+    if (!sourceContainer.contains(element)) return;
+    
+    const groupId = element.dataset.groupId;
+    
+    targets.push({
+      element: element,
+      type: 'group-empty',
+      location: {
+        locationType: 'group',
+        groupId: groupId
+      },
+      groupId: groupId
+    });
+  });
+  
+  return targets;
+}
+
+/**
+ * 檢查元素是否在視窗可見區域內
+ * @param {DOMRect} rect - 元素的 bounding rect
+ * @returns {boolean}
+ */
+function isElementInViewport(rect) {
+  const viewportTop = 0;
+  const viewportBottom = window.innerHeight;
+  const viewportLeft = 0;
+  const viewportRight = window.innerWidth;
+  
+  // 檢查元素是否與視窗有交集（至少有一部分可見）
+  return !(
+    rect.bottom < viewportTop ||
+    rect.top > viewportBottom ||
+    rect.right < viewportLeft ||
+    rect.left > viewportRight
+  );
+}
+
+/**
+ * 檢查是否應該更新 placeholder 位置（穩定性判斷）
+ * @param {HTMLElement} newTarget - 新的目標元素
+ * @param {string} newPosition - 新的插入位置
+ * @param {number} mouseY - 當前滑鼠 Y 座標
+ * @returns {boolean} - 是否應該更新
+ */
+function shouldUpdatePlaceholder(newTarget, newPosition, mouseY) {
+  const lastTarget = pointerDragState.lastPlaceholderTarget;
+  const lastPosition = pointerDragState.lastPlaceholderPosition;
+  const lastUpdateY = pointerDragState.lastPlaceholderUpdateY;
+  
+  // 如果沒有上次記錄，直接更新
+  if (!lastTarget || !lastPosition || lastUpdateY === null) {
+    return true;
+  }
+  
+  // 如果目標元素或位置改變了，需要檢查穩定性
+  if (newTarget !== lastTarget || newPosition !== lastPosition) {
+    // 計算滑鼠移動距離
+    const deltaY = Math.abs(mouseY - lastUpdateY);
+    
+    // 如果移動距離小於閾值，不更新（保持穩定性）
+    if (deltaY < PLACEHOLDER_STABILITY_THRESHOLD) {
+      return false;
+    }
+    
+    // 如果是在相鄰元素之間切換，需要更大的移動距離（滯後機制）
+    if (newTarget !== lastTarget) {
+      // 檢查是否為相鄰元素
+      const isAdjacent = (
+        (newTarget.nextSibling === lastTarget) ||
+        (lastTarget.nextSibling === newTarget) ||
+        (newTarget.previousSibling === lastTarget) ||
+        (lastTarget.previousSibling === newTarget)
+      );
+      
+      if (isAdjacent && deltaY < PLACEHOLDER_STABILITY_THRESHOLD + PLACEHOLDER_HYSTERESIS) {
+        return false;
+      }
+    }
+  }
+  
+  // 如果目標和位置相同，但滑鼠移動距離足夠大，也更新（確保跟隨滑鼠）
+  if (newTarget === lastTarget && newPosition === lastPosition) {
+    const deltaY = Math.abs(mouseY - lastUpdateY);
+    if (deltaY >= PLACEHOLDER_STABILITY_THRESHOLD) {
+      return true;
+    }
+    return false; // 位置相同且移動距離小，不更新
+  }
+  
+  return true;
+}
+
+/**
+ * 執行碰撞檢測，找出目標元素和插入位置
+ */
+function performCollisionDetection() {
+  if (!pointerDragState.isActive || !pointerDragState.sourceElement) return;
+
+  const { currentPosition, type: draggedType } = pointerDragState;
+  const mouseY = currentPosition.y;
+  const mouseX = currentPosition.x;
+  
+  // 獲取所有可拖曳目標
+  const targets = getAllDraggableTargets();
+  
+  if (targets.length === 0) {
+    // 沒有目標，保持 placeholder 在原位置
+    return;
+  }
+  
+  // 獲取源元素所在的清單容器
+  const sourceContainer = getSourceListContainer();
+  if (!sourceContainer) {
+    return;
+  }
+  
+  // 過濾出可見區域內的元素，並按垂直位置排序
+  const visibleTargets = [];
+  for (const target of targets) {
+    const rect = target.element.getBoundingClientRect();
+    if (isElementInViewport(rect)) {
+      visibleTargets.push({ ...target, rect });
+    }
+  }
+  
+  // 如果沒有可見目標，保持 placeholder 在原位置
+  if (visibleTargets.length === 0) {
+    return;
+  }
+  
+  // 按垂直位置排序（從上到下）
+  visibleTargets.sort((a, b) => a.rect.top - b.rect.top);
+  
+  // 找出最接近滑鼠位置的目標元素
+  let closestTarget = null;
+  let closestDistance = Infinity;
+  let insertPosition = 'after'; // 'before' | 'after'
+  
+  // 首先檢查滑鼠是否直接在某個元素上
+  for (const target of visibleTargets) {
+    const rect = target.rect;
+    const centerY = rect.top + rect.height / 2;
+    
+    // 檢查滑鼠是否在元素的水平範圍內（對於群組，使用整個容器寬度）
+    const containerRect = sourceContainer.getBoundingClientRect();
+    const isInHorizontalRange = mouseX >= containerRect.left && mouseX <= containerRect.right;
+    
+    if (!isInHorizontalRange) {
+      continue; // 滑鼠不在清單容器的水平範圍內
+    }
+    
+    // 檢查滑鼠是否在元素的垂直範圍內
+    const isInVerticalRange = mouseY >= rect.top && mouseY <= rect.bottom;
+    
+    if (isInVerticalRange) {
+      // 滑鼠在元素上，使用 midpoint 判斷
+      const distance = Math.abs(mouseY - centerY);
+      
+      if (distance < closestDistance) {
+        closestDistance = distance;
+        closestTarget = target;
+        
+        // 特殊處理：如果目標是空群組的 drop target，總是設置為 'before'
+        if (target.type === 'group-empty') {
+          insertPosition = 'before';
+        } else {
+          // 使用 midpoint 判斷插入位置（加入滯後機制）
+          const lastTarget = pointerDragState.lastPlaceholderTarget;
+          const lastPosition = pointerDragState.lastPlaceholderPosition;
+          
+          // 如果上次的目標是這個元素，使用滯後機制
+          if (lastTarget === target.element && lastPosition) {
+            // 計算邊界位置（考慮滯後）
+            const hysteresisOffset = PLACEHOLDER_HYSTERESIS;
+            const adjustedCenterY = lastPosition === 'before' 
+              ? centerY + hysteresisOffset 
+              : centerY - hysteresisOffset;
+            
+            if (mouseY < adjustedCenterY) {
+              insertPosition = 'before';
+            } else {
+              insertPosition = 'after';
+            }
+          } else {
+            // 首次判斷或不同目標，使用標準 midpoint
+            if (mouseY < centerY) {
+              insertPosition = 'before';
+            } else {
+              insertPosition = 'after';
+            }
+          }
+        }
+      }
+    }
+  }
+  
+  // 如果沒有找到直接命中，檢查滑鼠是否在兩個元素之間
+  if (!closestTarget) {
+    for (let i = 0; i < visibleTargets.length; i++) {
+      const currentTarget = visibleTargets[i];
+      const currentRect = currentTarget.rect;
+      const nextTarget = visibleTargets[i + 1];
+      
+      // 檢查滑鼠是否在當前元素下方
+      if (mouseY > currentRect.bottom) {
+        // 檢查滑鼠是否在容器水平範圍內
+        const containerRect = sourceContainer.getBoundingClientRect();
+        const isInHorizontalRange = mouseX >= containerRect.left && mouseX <= containerRect.right;
+        
+        if (!isInHorizontalRange) {
+          continue;
+        }
+        
+        if (nextTarget) {
+          // 檢查滑鼠是否在下一個元素上方（即在兩個元素之間）
+          if (mouseY < nextTarget.rect.top) {
+            // 滑鼠在兩個元素之間，選擇距離更近的那個
+            const distanceToCurrent = mouseY - currentRect.bottom;
+            const distanceToNext = nextTarget.rect.top - mouseY;
+            
+            if (distanceToCurrent < distanceToNext) {
+              closestTarget = currentTarget;
+              insertPosition = 'after';
+            } else {
+              closestTarget = nextTarget;
+              insertPosition = 'before';
+            }
+            break;
+          }
+        } else {
+          // 沒有下一個元素，滑鼠在最後一個元素下方（清單末尾）
+          closestTarget = currentTarget;
+          insertPosition = 'after';
+          break;
+        }
+      }
+    }
+    
+    // 如果滑鼠在所有元素上方，選擇第一個元素
+    if (!closestTarget && visibleTargets.length > 0) {
+      const firstTarget = visibleTargets[0];
+      const containerRect = sourceContainer.getBoundingClientRect();
+      const isInHorizontalRange = mouseX >= containerRect.left && mouseX <= containerRect.right;
+      
+      if (isInHorizontalRange && mouseY < firstTarget.rect.top) {
+        closestTarget = firstTarget;
+        insertPosition = 'before';
+      }
+    }
+  }
+  
+  // 如果找到目標，檢查是否應該更新 placeholder 位置
+  if (closestTarget) {
+    // 穩定性檢查：只有當滿足條件時才更新
+    if (shouldUpdatePlaceholder(closestTarget.element, insertPosition, mouseY)) {
+      pointerDragState.currentTarget = closestTarget.element;
+      pointerDragState.currentInsertType = insertPosition;
+      updatePlaceholderPosition(closestTarget.element, insertPosition);
+      
+      // 記錄更新
+      pointerDragState.lastPlaceholderTarget = closestTarget.element;
+      pointerDragState.lastPlaceholderPosition = insertPosition;
+      pointerDragState.lastPlaceholderUpdateY = mouseY;
+    }
+  }
+  // 如果沒有找到目標，保持 placeholder 在原位置（不更新）
+}
+
+/**
+ * 更新 placeholder 的位置（動態移動到目標位置）
+ * @param {HTMLElement|null} targetElement - 目標元素，null 表示插入到最後
+ * @param {string} insertPosition - 'before' | 'after'
+ */
+function updatePlaceholderPosition(targetElement, insertPosition) {
+  if (!pointerDragState.placeholderElement) return;
+  
+  const placeholder = pointerDragState.placeholderElement;
+  const sourceElement = pointerDragState.sourceElement;
+  let currentParent = placeholder.parentNode;
+  
+  if (!currentParent) return;
+  
+  // 獲取源元素所在的清單容器
+  const sourceContainer = getSourceListContainer();
+  if (!sourceContainer) {
+    // 如果找不到容器，不移動 placeholder
+    return;
+  }
+  
+  // 如果目標元素存在，進行多項檢查
+  if (targetElement) {
+    // 1. 檢查目標元素是否在視窗可見區域內
+    const targetRect = targetElement.getBoundingClientRect();
+    if (!isElementInViewport(targetRect)) {
+      // 目標元素不在視窗內，不移動 placeholder
+      return;
+    }
+    
+    // 2. 檢查目標元素是否在源清單容器內
+    if (!sourceContainer.contains(targetElement)) {
+      // 目標元素不在源容器內（例如在左側邊欄或其他清單），不移動 placeholder
+      return;
+    }
+  }
+  
+  // 確定目標父容器和插入位置
+  let targetParent = currentParent;
+  let insertBeforeElement = null;
+  
+  if (targetElement) {
+    // 獲取目標元素的父容器
+    // 對於群組，父容器是 .groups-container
+    // 對於分頁，父容器可能是 .tabs-container 或 .groups-container（未分組分頁）
+    targetParent = targetElement.parentNode;
+    
+    if (!targetParent) {
+      // 目標元素沒有父容器，無法插入
+      return;
+    }
+    
+    // 確保目標父容器也在源清單容器內
+    if (!sourceContainer.contains(targetParent)) {
+      // 目標父容器不在源容器內，不移動 placeholder
+      return;
+    }
+    
+    // 檢查目標元素和 placeholder 是否在同一個父容器中
+    if (targetParent !== currentParent) {
+      // 不在同一個父容器，需要將 placeholder 移動到目標元素的父容器
+      // 先移除 placeholder
+      placeholder.remove();
+      currentParent = targetParent;
+    }
+    
+    // 特殊處理：如果目標是空群組的 drop target，placeholder 應該替換它
+    const targetType = targetElement.dataset.dragType;
+    if (targetType === 'group-empty') {
+      // 對於空群組的 drop target，placeholder 應該替換它的位置
+      if (targetParent.contains(targetElement)) {
+        insertBeforeElement = targetElement;
+        insertPosition = 'before'; // 強制使用 'before'，這樣 placeholder 會顯示在 drop target 的位置
+      } else {
+        return;
+      }
+    } else if (insertPosition === 'before') {
+      // 插入到目標元素之前
+      // 確保目標元素在父容器中
+      if (targetParent.contains(targetElement)) {
+        insertBeforeElement = targetElement;
+      } else {
+        return; // 目標元素不在父容器中，無法插入
+      }
+    } else {
+      // 插入到目標元素之後
+      // 需要考慮 sourceElement 的位置
+      let nextSibling = targetElement.nextSibling;
+      
+      // 跳過 sourceElement（如果它在目標之後）
+      while (nextSibling === sourceElement) {
+        nextSibling = nextSibling.nextSibling;
+      }
+      
+      // 如果目標是群組，且下一個兄弟節點是另一個群組或未分組分頁容器，
+      // 則 placeholder 應該插入到 .groups-container 中，在群組之後
+      insertBeforeElement = nextSibling; // null 表示插入到最後
+    }
+  } else {
+    // 沒有目標，插入到當前父容器的最後
+    // 但確保當前父容器在源清單容器內
+    if (!sourceContainer.contains(currentParent)) {
+      // 當前父容器不在源容器內，不移動 placeholder
+      return;
+    }
+    targetParent = currentParent;
+    insertBeforeElement = null; // appendChild
+  }
+  
+  // 如果 placeholder 已經被移除（因為父容器不同），需要重新插入
+  const placeholderInDOM = placeholder.parentNode !== null;
+  
+  // 檢查是否需要移動（避免不必要的 DOM 操作）
+  if (placeholderInDOM) {
+    const currentNextSibling = placeholder.nextSibling;
+    
+    // 如果已經在正確位置，不需要移動
+    if (targetParent === currentParent && currentNextSibling === insertBeforeElement) {
+      return; // 已經在正確位置
+    }
+    
+    // 如果 placeholder 緊跟在 sourceElement 之後，且目標位置也是 sourceElement 之後，不需要移動
+    if (currentNextSibling === sourceElement && insertBeforeElement === null && 
+        currentParent.lastElementChild === sourceElement && targetParent === currentParent) {
+      return; // 已經在正確位置
+    }
+    
+    // 移除 placeholder（準備移動到新位置）
+    placeholder.remove();
+  }
+  
+  // 根據目標父容器調整 placeholder 的樣式
+  // 如果目標父容器是 .groups-container，placeholder 應該是 block 元素
+  // 如果目標父容器是 .tabs-container（ul），placeholder 應該是 list-item
+  if (targetParent.classList && targetParent.classList.contains('tabs-container')) {
+    // 在 tabs-container 中，placeholder 應該是 list-item
+    placeholder.style.display = 'list-item';
+  } else if (targetParent.classList && targetParent.classList.contains('groups-container')) {
+    // 在 groups-container 中，placeholder 應該是 block
+    placeholder.style.display = 'block';
+  }
+  
+  // 啟用過渡效果（平滑移動）
+  placeholder.style.transition = 'transform 0.15s ease-out';
+  
+  // 插入到新位置
+  if (insertBeforeElement && targetParent.contains(insertBeforeElement)) {
+    // 確保 insertBeforeElement 在目標父容器中
+    targetParent.insertBefore(placeholder, insertBeforeElement);
+  } else {
+    // 插入到最後
+    targetParent.appendChild(placeholder);
+  }
+}
+
+/**
+ * 處理 pointerup 事件（拖曳結束）
+ * @param {number} pointerId - pointer ID
+ * @param {PointerEvent} event - pointerup 事件
+ */
+function handlePointerUp(pointerId, event) {
+  // 只處理對應的 pointer ID
+  if (event.pointerId !== pointerId) return;
+
+  if (pointerDragState.isActive && pointerDragState.hasMoved) {
+    // 拖曳已啟動，需要執行 drop 邏輯
+    endPointerDrag(event);
+  } else {
+    // 如果沒有真正拖曳，只是點擊
+    cleanupPointerDrag();
+  }
+}
+
+/**
+ * 處理 pointercancel 事件（拖曳取消，例如來電中斷）
+ * @param {number} pointerId - pointer ID
+ * @param {PointerEvent} event - pointercancel 事件
+ */
+function handlePointerCancel(pointerId, event) {
+  // 只處理對應的 pointer ID
+  if (event.pointerId !== pointerId) return;
+  
+  cleanupPointerDrag();
+}
+
+/**
+ * 結束拖曳並執行 drop 邏輯
+ * @param {PointerEvent} event - pointerup 事件
+ */
+async function endPointerDrag(event) {
+  if (!pointerDragState.isActive || !pointerDragState.sourceElement) {
+    cleanupPointerDrag();
+    return;
+  }
+
+  const { type: draggedType, sourceListId, sourceLocation, currentTarget, currentInsertType } = pointerDragState;
+  
+  // 獲取目標清單（目前只支援同清單內拖曳）
+  const targetListId = sourceListId;
+  const list = allLists.find(l => l.id === targetListId);
+  
+  if (!list) {
+    console.error('[Drag] Target list not found:', targetListId);
+    cleanupPointerDrag();
+    return;
+  }
+
+  // 構建視覺順序
+  const visualOrder = buildVisualOrder(list);
+  
+  // 計算目標 visualIndex
+  let targetVisualIndex = -1;
+  
+  if (currentTarget && currentInsertType) {
+    // 有明確的目標元素和插入位置
+    const targetElement = currentTarget;
+    const targetType = targetElement.dataset.dragType; // 'tab' 或 'group'
+    
+    if (targetType === 'tab') {
+      // 目標是分頁
+      const tabUrl = targetElement.dataset.tabUrl;
+      const groupId = targetElement.dataset.groupId;
+      
+      // 在視覺順序中找到對應的分頁
+      // 使用對象引用匹配（最精確）
+      for (let i = 0; i < visualOrder.length; i++) {
+        const u = visualOrder[i];
+        if (u.type !== 'tab') continue;
+        
+        // 先嘗試 URL 匹配
+        if (u.data.url === tabUrl) {
+          // 如果是群組內的分頁，需要檢查 groupId
+          if (groupId && groupId !== 'ungrouped' && groupId !== null) {
+            // 檢查這個分頁是否在指定的群組中
+            const group = list.groups?.find(g => g.id === groupId);
+            if (group && group.tabs?.includes(u.data)) {
+              targetVisualIndex = i;
+              break;
+            }
+          } else {
+            // 未分組分頁，檢查是否在 ungroupedTabs 中
+            if (list.ungroupedTabs?.includes(u.data)) {
+              targetVisualIndex = i;
+              break;
+            }
+          }
+        }
+      }
+    } else if (targetType === 'group') {
+      // 目標是群組
+      const groupId = targetElement.dataset.groupId;
+      
+      // 在視覺順序中找到對應的群組
+      for (let i = 0; i < visualOrder.length; i++) {
+        const u = visualOrder[i];
+        if (u.type === 'group' && u.data.id === groupId) {
+          targetVisualIndex = i;
+          break;
+        }
+      }
+    } else if (targetType === 'group-empty') {
+      // 目標是空群組的 drop target
+      const groupId = targetElement.dataset.groupId;
+      
+      // 在視覺順序中找到對應的群組
+      for (let i = 0; i < visualOrder.length; i++) {
+        const u = visualOrder[i];
+        if (u.type === 'group' && u.data.id === groupId) {
+          targetVisualIndex = i;
+          break;
+        }
+      }
+    }
+    
+    // 根據插入位置調整 visualIndex
+    if (targetVisualIndex >= 0) {
+      if (currentInsertType === 'after') {
+        targetVisualIndex += 1;
+      }
+      // 'before' 時不需要調整，直接使用 targetVisualIndex
+    }
+  }
+  
+  // 如果沒有找到目標，插入到最後
+  if (targetVisualIndex < 0) {
+    targetVisualIndex = visualOrder.length;
+  }
+  
+  // 檢查 No-Op（同清單內移動時，如果位置沒有改變，不需要執行）
+  if (sourceListId === targetListId && sourceLocation) {
+    const currentVisualOrder = buildVisualOrder(list);
+    let sourceVisualIdx = -1;
+    
+    if (draggedType === 'tab') {
+      // 使用 location 對象來精確定位
+      const sourceList = allLists.find(l => l.id === sourceListId);
+      if (sourceList) {
+        const tabInfo = getTabByLocation(sourceList, sourceLocation);
+        if (tabInfo?.tab) {
+          // 使用 tab 對象來匹配
+          sourceVisualIdx = currentVisualOrder.findIndex(u => u.type === 'tab' && u.data === tabInfo.tab);
+          // 如果找不到，使用 URL 作為後備
+          if (sourceVisualIdx === -1) {
+            sourceVisualIdx = currentVisualOrder.findIndex(u => u.type === 'tab' && u.data.url === tabInfo.tab.url);
+          }
+        }
+      }
+    } else if (draggedType === 'group') {
+      // 獲取 draggedId
+      const draggedId = sourceLocation.groupId || sourceLocation.id;
+      sourceVisualIdx = currentVisualOrder.findIndex(u => u.type === 'group' && u.data.id === draggedId);
+    }
+    
+    // 檢查是否為 No-Op
+    if (sourceVisualIdx >= 0) {
+      // 如果目標位置是源位置或源位置+1（插入到源位置之後），則為 No-Op
+      if (targetVisualIndex === sourceVisualIdx || targetVisualIndex === sourceVisualIdx + 1) {
+        cleanupPointerDrag();
+        return;
+      }
+      
+      // 如果源位置在目標位置之前，需要減 1（因為先移除源元素）
+      if (sourceVisualIdx < targetVisualIndex) {
+        targetVisualIndex -= 1;
+      }
+    }
+  }
+  
+  // 獲取 draggedId 和 sourceGroupId
+  let draggedId = null;
+  let sourceGroupId = null;
+  
+  if (draggedType === 'tab') {
+    if (sourceLocation) {
+      const sourceList = allLists.find(l => l.id === sourceListId);
+      if (sourceList) {
+        const tabInfo = getTabByLocation(sourceList, sourceLocation);
+        if (tabInfo?.tab) {
+          draggedId = tabInfo.tab.url;
+        }
+      }
+      sourceGroupId = sourceLocation.locationType === 'group' ? sourceLocation.groupId : null;
+    }
+  } else if (draggedType === 'group') {
+    draggedId = sourceLocation?.groupId || sourceLocation?.id;
+  }
+  
+  if (!draggedId) {
+    console.error('[Drag] Failed to get draggedId');
+    cleanupPointerDrag();
+    return;
+  }
+  
+  // 判斷目標位置是在群組內還是在未分組區域
+  let targetGroupId = null;
+  let targetTabIndex = null;
+  
+  if (draggedType === 'tab' && currentTarget && currentInsertType) {
+    const targetElement = currentTarget;
+    const targetType = targetElement.dataset.dragType;
+    
+    if (targetType === 'tab') {
+      const groupId = targetElement.dataset.groupId;
+      // 如果目標分頁在群組內，需要直接更新群組的 tabs 陣列
+      if (groupId && groupId !== 'ungrouped' && groupId !== null) {
+        targetGroupId = groupId;
+        // 獲取目標分頁在群組中的索引
+        const targetGroup = list.groups?.find(g => g.id === groupId);
+        if (targetGroup && targetGroup.tabs) {
+          const targetTabUrl = targetElement.dataset.tabUrl;
+          // 先找到目標分頁對象
+          const targetTab = targetGroup.tabs.find(t => t.url === targetTabUrl);
+          if (targetTab) {
+            // 獲取目標分頁的當前索引
+            let currentTargetIndex = targetGroup.tabs.indexOf(targetTab);
+            
+            // 如果是同群組內移動，需要考慮源分頁的影響
+            if (sourceGroupId === targetGroupId && sourceLocation) {
+              const sourceTabInfo = getTabByLocation(list, sourceLocation);
+              if (sourceTabInfo && sourceTabInfo.tab) {
+                const sourceIndex = sourceTabInfo.tabIndex;
+                // 如果源分頁在目標分頁之前，移除源分頁後目標索引會減 1
+                if (sourceIndex < currentTargetIndex) {
+                  currentTargetIndex -= 1;
+                }
+              }
+            }
+            
+            targetTabIndex = currentTargetIndex;
+            // 根據插入位置調整索引
+            if (currentInsertType === 'after') {
+              targetTabIndex += 1;
+            }
+          }
+        }
+      }
+    } else if (targetType === 'group-empty') {
+      // 目標是空群組的 drop target
+      const groupId = targetElement.dataset.groupId;
+      if (groupId && groupId !== 'ungrouped' && groupId !== null) {
+        targetGroupId = groupId;
+        targetTabIndex = 0; // 插入到空群組的第一個位置
+      }
+    }
+  }
+  
+  // 清理視覺元素（在執行 drop 之前清理，避免視覺延遲）
+  cleanupPointerDrag();
+  
+  // 如果目標位置在群組內，使用專門的函數處理
+  if (draggedType === 'tab' && targetGroupId !== null && targetTabIndex !== null) {
+    await moveTabWithinOrBetweenGroups(
+      targetListId,
+      draggedId,
+      sourceGroupId,
+      targetGroupId,
+      targetTabIndex,
+      sourceListId,
+      sourceLocation
+    );
+  } else {
+    // 否則使用原有的 reorderUnitByVisualIndex
+    await reorderUnitByVisualIndex(
+      targetListId,
+      draggedId,
+      draggedType,
+      targetVisualIndex,
+      sourceGroupId,
+      sourceListId,
+      sourceLocation
+    );
+  }
+}
+
+/**
+ * 建立 drag preview（跟隨滑鼠的視覺預覽）
+ */
+function createDragPreview() {
+  if (!pointerDragState.sourceElement) return null;
+
+  const sourceElement = pointerDragState.sourceElement;
+  const rect = sourceElement.getBoundingClientRect();
+  const draggedType = pointerDragState.type;
+  
+  // 複製原始元素（深層複製，包含所有子元素）
+  const preview = sourceElement.cloneNode(true);
+  preview.classList.add('drag-preview');
+  
+  // 移除可能影響顯示的 class
+  preview.classList.remove('dragging');
+  
+  // 獲取原始元素的邊框顏色（如果是群組）
+  let borderColor = null;
+  if (draggedType === 'group') {
+    const computedStyle = window.getComputedStyle(sourceElement);
+    borderColor = computedStyle.borderColor || computedStyle.getPropertyValue('border-color');
+  }
+  
+  // 計算預覽寬度（如果是未分組分頁，需要排除容器的 padding）
+  let previewWidth = rect.width;
+  if (draggedType === 'tab') {
+    // 檢查是否是未分組分頁（父容器是 .tabs-container.ungrouped-tabs）
+    const parentContainer = sourceElement.parentElement;
+    if (parentContainer && parentContainer.classList.contains('ungrouped-tabs')) {
+      // 獲取容器的 padding
+      const computedStyle = window.getComputedStyle(parentContainer);
+      const paddingLeft = parseFloat(computedStyle.paddingLeft) || 0;
+      const paddingRight = parseFloat(computedStyle.paddingRight) || 0;
+      // preview 寬度應該包含容器的 padding（因為 li 的寬度已經減少了 padding）
+      previewWidth = rect.width + paddingLeft + paddingRight;
+    }
+  }
+  
+  // 設定固定定位樣式（使用 !important 確保覆蓋其他樣式）
+  let baseStyles = `
+    position: fixed !important;
+    left: ${rect.left}px !important;
+    top: ${rect.top}px !important;
+    width: ${previewWidth}px !important;
+    height: ${rect.height}px !important;
+    opacity: 0.8 !important;
+    pointer-events: none !important;
+    z-index: 10000 !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3) !important;
+    border-radius: 4px !important;
+    transition: none !important;
+    will-change: transform !important;
+    margin: 0 !important;
+  `;
+  
+  // 如果是群組，保持原始邊框顏色
+  if (draggedType === 'group' && borderColor) {
+    baseStyles += `border-color: ${borderColor} !important;`;
+  }
+  
+  preview.style.cssText = baseStyles;
+  
+  // 如果是分頁，移除左邊的黑點（list-style）
+  if (draggedType === 'tab') {
+    // 在 preview 元素本身設置（使用 setProperty 來確保 !important）
+    preview.style.setProperty('list-style', 'none', 'important');
+    preview.style.setProperty('list-style-type', 'none', 'important');
+    
+    // 確保所有子元素也沒有 list-style
+    const allListItems = preview.querySelectorAll('li');
+    allListItems.forEach(li => {
+      li.style.setProperty('list-style', 'none', 'important');
+      li.style.setProperty('list-style-type', 'none', 'important');
+    });
+    
+    // 創建一個 style 元素來注入更強力的 CSS 規則（使用 ::marker 偽元素）
+    const styleId = 'drag-preview-no-marker-style';
+    let styleElement = document.getElementById(styleId);
+    if (!styleElement) {
+      styleElement = document.createElement('style');
+      styleElement.id = styleId;
+      styleElement.textContent = `
+        .drag-preview,
+        .drag-preview li {
+          list-style: none !important;
+          list-style-type: none !important;
+        }
+        .drag-preview li::marker {
+          display: none !important;
+          content: '' !important;
+        }
+      `;
+      document.head.appendChild(styleElement);
+    }
+  }
+  
+  // 確保 preview 不會影響頁面布局
+  preview.style.position = 'fixed';
+  
+  // 添加到 body（確保在最上層）
+  document.body.appendChild(preview);
+  
+  return preview;
+}
+
+/**
+ * 建立 placeholder（在原位置顯示插入位置指示器）
+ */
+function createPlaceholder() {
+  if (!pointerDragState.sourceElement) return null;
+
+  const sourceElement = pointerDragState.sourceElement;
+  const rect = sourceElement.getBoundingClientRect();
+  const computedStyle = window.getComputedStyle(sourceElement);
+  
+  // 建立 placeholder 元素
+  const placeholder = document.createElement('div');
+  placeholder.classList.add('drag-placeholder');
+  
+  // 設定基本樣式（使用 !important 確保顯示）
+  placeholder.style.cssText = `
+    border: 2px dashed #6366f1 !important;
+    border-radius: 4px !important;
+    background-color: #e0e7ff !important;
+    opacity: 0.6 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-sizing: border-box !important;
+    min-height: ${rect.height}px !important;
+    height: ${rect.height}px !important;
+    width: 100% !important;
+    display: block !important;
+    transition: none !important;
+  `;
+  
+  // 複製 margin（保持間距）
+  const marginTop = computedStyle.marginTop;
+  const marginBottom = computedStyle.marginBottom;
+  const marginLeft = computedStyle.marginLeft;
+  const marginRight = computedStyle.marginRight;
+  
+  if (marginTop && marginTop !== '0px') placeholder.style.marginTop = marginTop;
+  if (marginBottom && marginBottom !== '0px') placeholder.style.marginBottom = marginBottom;
+  if (marginLeft && marginLeft !== '0px') placeholder.style.marginLeft = marginLeft;
+  if (marginRight && marginRight !== '0px') placeholder.style.marginRight = marginRight;
+  
+  // 如果是列表項，需要保持列表項的顯示方式
+  if (sourceElement.tagName === 'LI') {
+    placeholder.style.display = 'list-item';
+    // 對於列表項，寬度應該是 100%（相對於父容器）
+    placeholder.style.width = '100%';
+  } else {
+    placeholder.style.display = computedStyle.display || 'block';
+    // 對於其他元素，使用固定寬度
+    placeholder.style.width = `${rect.width}px`;
+  }
+  
+  // 插入到原始元素的位置
+  // 注意：原始元素會變透明但仍在 DOM 中，placeholder 放在它前面作為視覺指示
+  // 這樣可以保持版面穩定，同時提供視覺回饋
+  const parent = sourceElement.parentNode;
+  if (parent) {
+    parent.insertBefore(placeholder, sourceElement);
+  } else {
+    return null;
+  }
+  
+  // 確保 placeholder 有最小高度（如果計算出的高度太小）
+  const minVisibleHeight = 40; // 至少 40px 高度才能清楚看到
+  if (rect.height < minVisibleHeight) {
+    placeholder.style.minHeight = `${minVisibleHeight}px`;
+    placeholder.style.height = `${minVisibleHeight}px`;
+  }
+  
+  return placeholder;
+}
+
+/**
+ * 禁止文字選取
+ */
+function disableTextSelection() {
+  // 添加 CSS 類別來禁止文字選取
+  document.body.classList.add('drag-no-select');
+  
+  // 添加全域事件監聽器來阻止文字選取
+  globalSelectStartHandler = (e) => {
+    e.preventDefault();
+    return false;
+  };
+  document.addEventListener('selectstart', globalSelectStartHandler);
+  
+  // 也阻止 contextmenu（右鍵選單）中的選取行為
+  document.addEventListener('contextmenu', globalSelectStartHandler);
+}
+
+/**
+ * 恢復文字選取
+ */
+function enableTextSelection() {
+  // 移除 CSS 類別
+  document.body.classList.remove('drag-no-select');
+  
+  // 移除事件監聽器
+  if (globalSelectStartHandler) {
+    document.removeEventListener('selectstart', globalSelectStartHandler);
+    document.removeEventListener('contextmenu', globalSelectStartHandler);
+    globalSelectStartHandler = null;
+  }
+}
+
+/**
+ * 收合群組（如果拖曳的是群組，收合同清單內的所有群組）
+ */
+function collapseGroupIfNeeded() {
+  if (pointerDragState.type !== 'group') return;
+  
+  const sourceElement = pointerDragState.sourceElement;
+  const listId = pointerDragState.sourceListId;
+  
+  // 獲取源元素所在的清單容器
+  const sourceContainer = getSourceListContainer();
+  if (!sourceContainer) return;
+  
+  // 獲取清單內的所有群組元素
+  const allGroups = sourceContainer.querySelectorAll('.tab-group[data-drag-type="group"]');
+  
+  // 記錄所有群組的原始收合狀態
+  const originalStates = new Map();
+  
+  // 收合所有群組
+  allGroups.forEach((groupElement) => {
+    const groupId = groupElement.dataset.groupId;
+    if (!groupId) return;
+    
+    const groupKey = `${listId}-${groupId}`;
+    const tabsContainer = groupElement.querySelector('.tabs-container');
+    if (!tabsContainer) return;
+    
+    // 記錄原始狀態
+    const isCurrentlyCollapsed = collapsedGroups.has(groupKey);
+    originalStates.set(groupKey, isCurrentlyCollapsed);
+    
+    // 如果群組是展開的，收合它
+    if (!isCurrentlyCollapsed) {
+      collapsedGroups.add(groupKey);
+      tabsContainer.style.display = 'none';
+      
+      // 更新收合按鈕
+      const toggleButton = groupElement.querySelector('.group-collapse-button');
+      if (toggleButton) {
+        toggleButton.textContent = '▶';
+        toggleButton.title = '展開群組';
+      }
+    }
+  });
+  
+  // 保存原始狀態
+  pointerDragState.originalGroupCollapsedStates = originalStates;
+}
+
+/**
+ * 恢復群組狀態（如果拖曳的是群組，恢復同清單內所有群組的狀態）
+ */
+function restoreGroupState() {
+  if (pointerDragState.type !== 'group' || !pointerDragState.originalGroupCollapsedStates) return;
+  
+  const listId = pointerDragState.sourceListId;
+  const originalStates = pointerDragState.originalGroupCollapsedStates;
+  
+  // 獲取源元素所在的清單容器
+  const sourceContainer = getSourceListContainer();
+  if (!sourceContainer) {
+    // 如果找不到容器，嘗試使用 listId 查找
+    const listSection = document.querySelector(`.list-section[data-list-id="${listId}"]`);
+    if (!listSection) return;
+    const container = listSection.querySelector('.groups-container');
+    if (!container) return;
+    restoreGroupsInContainer(container, listId, originalStates);
+    return;
+  }
+  
+  // 恢復所有群組的狀態
+  restoreGroupsInContainer(sourceContainer, listId, originalStates);
+  
+  // 重置狀態
+  pointerDragState.originalGroupCollapsedStates = null;
+}
+
+/**
+ * 在指定容器內恢復所有群組的狀態
+ * @param {HTMLElement} container - 清單容器
+ * @param {string} listId - 清單 ID
+ * @param {Map<string, boolean>} originalStates - 原始狀態 Map
+ */
+function restoreGroupsInContainer(container, listId, originalStates) {
+  const allGroups = container.querySelectorAll('.tab-group[data-drag-type="group"]');
+  
+  allGroups.forEach((groupElement) => {
+    const groupId = groupElement.dataset.groupId;
+    if (!groupId) return;
+    
+    const groupKey = `${listId}-${groupId}`;
+    const originalState = originalStates.get(groupKey);
+    
+    // 如果沒有記錄，跳過
+    if (originalState === undefined) return;
+    
+    const tabsContainer = groupElement.querySelector('.tabs-container');
+    if (!tabsContainer) return;
+    
+    // 恢復原始狀態
+    if (originalState === false) {
+      // 原本是展開的，恢復展開
+      collapsedGroups.delete(groupKey);
+      tabsContainer.style.display = '';
+      
+      // 更新收合按鈕
+      const toggleButton = groupElement.querySelector('.group-collapse-button');
+      if (toggleButton) {
+        toggleButton.textContent = '▼';
+        toggleButton.title = '收合群組';
+      }
+    } else if (originalState === true) {
+      // 原本是收合的，保持收合
+      collapsedGroups.add(groupKey);
+      tabsContainer.style.display = 'none';
+      
+      // 更新收合按鈕
+      const toggleButton = groupElement.querySelector('.group-collapse-button');
+      if (toggleButton) {
+        toggleButton.textContent = '▶';
+        toggleButton.title = '展開群組';
+      }
+    }
+  });
+}
+
+/**
+ * 啟動拖曳（當移動超過閾值時）
+ */
+function startPointerDrag() {
+  if (!pointerDragState.sourceElement) return;
+
+  pointerDragState.isActive = true;
+  
+  // 禁止文字選取
+  disableTextSelection();
+  
+  // 如果是群組，先收合
+  collapseGroupIfNeeded();
+  
+  // 標記原始元素為拖曳中（半透明）
+  pointerDragState.sourceElement.classList.add('dragging');
+  pointerDragState.sourceElement.style.opacity = '0.3';
+  
+  // 建立 drag preview
+  pointerDragState.previewElement = createDragPreview();
+  
+  // 建立 placeholder
+  pointerDragState.placeholderElement = createPlaceholder();
+  
+  // 更新 preview 初始位置（考慮 offset）
+  if (pointerDragState.previewElement) {
+    updateDragPreviewPosition();
+  }
+}
+
+/**
+ * 清理拖曳狀態
+ */
+function cleanupPointerDrag() {
+  // 停止自動捲動
+  stopAutoScroll();
+  
+  // 恢復文字選取
+  enableTextSelection();
+  
+  // 恢復群組狀態（如果拖曳的是群組）
+  restoreGroupState();
+  
+  // 移除全域事件監聽器
+  if (globalPointerMoveHandler) {
+    document.removeEventListener('pointermove', globalPointerMoveHandler);
+    globalPointerMoveHandler = null;
+  }
+  if (globalPointerUpHandler) {
+    document.removeEventListener('pointerup', globalPointerUpHandler);
+    globalPointerUpHandler = null;
+  }
+  if (globalPointerCancelHandler) {
+    document.removeEventListener('pointercancel', globalPointerCancelHandler);
+    globalPointerCancelHandler = null;
+  }
+
+  // 清理視覺元素
+  if (pointerDragState.sourceElement) {
+    pointerDragState.sourceElement.classList.remove('dragging');
+    pointerDragState.sourceElement.style.opacity = ''; // 恢復原始透明度
+    
+    // 釋放 pointer capture
+    if (pointerDragState.pointerId !== null) {
+      try {
+        if (pointerDragState.sourceElement.hasPointerCapture(pointerDragState.pointerId)) {
+          pointerDragState.sourceElement.releasePointerCapture(pointerDragState.pointerId);
+        }
+      } catch (e) {
+        // 忽略錯誤（可能 pointer 已經被釋放）
+      }
+    }
+  }
+
+  // 清理 drag preview
+  if (pointerDragState.previewElement) {
+    pointerDragState.previewElement.remove();
+    pointerDragState.previewElement = null;
+  }
+
+  // 清理 placeholder
+  if (pointerDragState.placeholderElement) {
+    pointerDragState.placeholderElement.remove();
+    pointerDragState.placeholderElement = null;
+  }
+
+  // 重置狀態
+  pointerDragState = {
+    isActive: false,
+    type: null,
+    sourceElement: null,
+    sourceListId: null,
+    sourceLocation: null,
+    startPosition: { x: 0, y: 0 },
+    currentPosition: { x: 0, y: 0 },
+    offset: { x: 0, y: 0 },
+    previewElement: null,
+    placeholderElement: null,
+    currentTarget: null,
+    currentInsertIndex: null,
+    currentInsertType: null,
+    hasMoved: false,
+    moveThreshold: 5,
+    pointerId: null,
+    originalGroupCollapsedStates: null,
+    lastPlaceholderTarget: null,
+    lastPlaceholderPosition: null,
+    lastPlaceholderUpdateY: null
+  };
+}
+
+// 保留舊的 HTML5 DnD 事件監聽器（暫時保留，待所有功能遷移完成後移除）
+if (isPageView) {
+  // 註解掉舊的 HTML5 DnD 事件監聽器
+  // document.addEventListener('dragend', () => {
+  //   clearDragVisuals();
+  // });
+  // document.addEventListener('dragover', (event) => {
+  //   if (dragState) {
+  //     autoScrollDuringDrag(event);
+  //   }
+  // }, { capture: true, passive: true });
 }
 
 document.addEventListener('click', (event) => {
@@ -460,31 +1908,98 @@ function buildVisualOrder(list) {
 }
 
 /**
+ * 基於未分組分頁的移除/插入索引，使用 delta 方式更新所有受影響群組的 _insertAfterUngroupedIndex
+ * 
+ * 這個函數直接追蹤 ungroupedTabs 的變更，不依賴 visual order，避免循環依賴問題。
+ * 
+ * @param {Object} list - 清單對象
+ * @param {number|null} removedIndex - 移除的分頁在 ungroupedTabs 中的索引（如果為 null，表示沒有移除）
+ * @param {number|null} insertedIndex - 插入的分頁在 ungroupedTabs 中的索引（如果為 null，表示沒有插入）
+ * @param {boolean} insertAfterGroup - 是否插入到群組後面（如果為 true，只更新 _insertAfterUngroupedIndex > insertedIndex 的群組）
+ * 
+ * 更新規則：
+ * - 移除：所有 _insertAfterUngroupedIndex > removedIndex 的群組，索引需要 -1
+ * - 插入：
+ *   - 如果 insertAfterGroup 為 false：所有 _insertAfterUngroupedIndex >= insertedIndex 的群組，索引需要 +1
+ *   - 如果 insertAfterGroup 為 true：所有 _insertAfterUngroupedIndex > insertedIndex 的群組，索引需要 +1（不更新等於 insertedIndex 的群組）
+ * - 移動（先移除後插入）：先處理移除，再處理插入（插入索引需要根據移除調整）
+ */
+function updateInsertAfterUngroupedIndexDelta(list, removedIndex, insertedIndex, insertAfterGroup = false) {
+  if (!list.groups) return;
+  
+  // 情況 1：移除未分組分頁
+  // 所有 _insertAfterUngroupedIndex > removedIndex 的群組，索引需要 -1
+  if (removedIndex !== null && removedIndex !== undefined) {
+    list.groups.forEach(group => {
+      if (typeof group._insertAfterUngroupedIndex === 'number' && 
+          group._insertAfterUngroupedIndex > removedIndex) {
+        group._insertAfterUngroupedIndex--;
+      }
+    });
+  }
+  
+  // 情況 2：插入未分組分頁
+  // 如果 insertAfterGroup 為 true，只更新 _insertAfterUngroupedIndex > insertedIndex 的群組
+  // 如果 insertAfterGroup 為 false，更新所有 _insertAfterUngroupedIndex >= insertedIndex 的群組
+  // 注意：如果同時有移除和插入，這裡的 insertedIndex 應該是已經調整過的（考慮移除後的影響）
+  if (insertedIndex !== null && insertedIndex !== undefined) {
+    list.groups.forEach(group => {
+      if (typeof group._insertAfterUngroupedIndex === 'number') {
+        if (insertAfterGroup) {
+          // 插入到群組後面，只更新 _insertAfterUngroupedIndex > insertedIndex 的群組
+          if (group._insertAfterUngroupedIndex > insertedIndex) {
+            group._insertAfterUngroupedIndex++;
+          }
+        } else {
+          // 插入到未分組區域的其他位置，更新所有 _insertAfterUngroupedIndex >= insertedIndex 的群組
+          if (group._insertAfterUngroupedIndex >= insertedIndex) {
+            group._insertAfterUngroupedIndex++;
+          }
+        }
+      }
+    });
+  }
+}
+
+/**
  * [Write] 根據視覺順序，重建未分組列表與群組錨點，並更新群組陣列順序
+ * 
+ * 注意：此函數不再更新 _insertAfterUngroupedIndex，該值應由 updateInsertAfterUngroupedIndexDelta 負責更新
  */
 function syncStateFromVisualOrder(list, visualOrder) {
   const newUngroupedTabs = [];
   const newGroupsOrder = []; 
-  let currentUngroupedCount = 0;
 
   visualOrder.forEach((unit) => {
     if (unit.type === 'tab') {
       newUngroupedTabs.push(unit.data);
-      currentUngroupedCount++;
     } else if (unit.type === 'group') {
-      unit.data._insertAfterUngroupedIndex = currentUngroupedCount;
       newGroupsOrder.push(unit.data);
     }
   });
 
   list.ungroupedTabs = newUngroupedTabs;
 
-  if (list.groups && newGroupsOrder.length === list.groups.length) {
-    list.groups = newGroupsOrder;
-  } else if (list.groups) {
+  // 更新群組順序
+  // 注意：此函數不再更新 _insertAfterUngroupedIndex，該值應由 updateInsertAfterUngroupedIndexDelta 負責更新
+  if (list.groups) {
     const newGroupIds = new Set(newGroupsOrder.map(g => g.id));
     const missingGroups = list.groups.filter(g => !newGroupIds.has(g.id));
-    list.groups = [...newGroupsOrder, ...missingGroups];
+    
+    // 對於沒有出現在 visualOrder 中的群組，確保它們有 _insertAfterUngroupedIndex（初始化邏輯）
+    // 這只是一個安全措施，確保所有群組都有這個屬性
+    const currentUngroupedCount = newUngroupedTabs.length;
+    missingGroups.forEach(group => {
+      if (group._insertAfterUngroupedIndex === undefined) {
+        group._insertAfterUngroupedIndex = currentUngroupedCount;
+      }
+    });
+    
+    if (newGroupsOrder.length === list.groups.length) {
+      list.groups = newGroupsOrder;
+    } else {
+      list.groups = [...newGroupsOrder, ...missingGroups];
+    }
   }
 }
 
@@ -555,6 +2070,12 @@ async function reorderUnitByVisualIndex(listId, draggedIdOrLocation, draggedType
 
   // 如果是跨清單拖曳，先從來源清單移除
   let draggedData = null;
+  
+  // 記錄未分組分頁的移除和插入索引（用於 delta 更新）
+  let removedUngroupedIndex = null; // 目標清單的移除索引
+  let insertedUngroupedIndex = null; // 目標清單的插入索引
+  let insertAfterGroup = false; // 是否插入到群組後面
+  let sourceRemovedUngroupedIndex = null; // 來源清單的移除索引（跨清單拖曳）
 
   if (isCrossList) {
     // 優先使用 location 對象
@@ -566,6 +2087,8 @@ async function reorderUnitByVisualIndex(listId, draggedIdOrLocation, draggedType
           draggedData = tabInfo.tab;
           // 移除分頁
           if (sourceLocation.locationType === 'ungrouped') {
+            // 記錄移除前的索引
+            sourceRemovedUngroupedIndex = sourceLocation.tabIndex;
             sourceList.ungroupedTabs.splice(sourceLocation.tabIndex, 1);
           } else {
             const group = sourceLocation.groupIndex !== null && sourceLocation.groupIndex !== undefined
@@ -578,6 +2101,16 @@ async function reorderUnitByVisualIndex(listId, draggedIdOrLocation, draggedType
         }
       }
     } else {
+      // 使用 removeDraggedUnitFromSource，需要記錄移除索引
+      if (draggedType === 'tab' && sourceGroupId === null) {
+        const sourceList = allLists.find((l) => l.id === sourceListId);
+        if (sourceList) {
+          const idx = sourceList.ungroupedTabs?.findIndex(t => t.url === draggedId) ?? -1;
+          if (idx !== -1) {
+            sourceRemovedUngroupedIndex = idx;
+          }
+        }
+      }
       draggedData = removeDraggedUnitFromSource(sourceListId, draggedId, draggedType, sourceGroupId);
     }
     if (!draggedData) {
@@ -638,6 +2171,17 @@ async function reorderUnitByVisualIndex(listId, draggedIdOrLocation, draggedType
   // 如果是同清單內移動，從視覺順序中移除（使用 draggedData 對象引用精確匹配）
   if (!isCrossList) {
     if (draggedType === 'tab') {
+      // 記錄未分組分頁的移除索引（在移除之前）
+      if (sourceLocation && sourceLocation.locationType === 'ungrouped') {
+        removedUngroupedIndex = sourceLocation.tabIndex;
+      } else if (sourceGroupId === null) {
+        // 向後兼容：使用 URL 查找
+        const idx = list.ungroupedTabs.findIndex(t => t.url === draggedId);
+        if (idx !== -1) {
+          removedUngroupedIndex = idx;
+        }
+      }
+      
       // 使用 draggedData 對象引用來精確匹配，避免相同 URL 的問題
       const visualIdx = visualOrder.findIndex(u => {
         if (u.type !== 'tab') return false;
@@ -646,31 +2190,39 @@ async function reorderUnitByVisualIndex(listId, draggedIdOrLocation, draggedType
       });
       if (visualIdx !== -1) {
         visualOrder.splice(visualIdx, 1);
-        // 現在從源位置移除分頁
-        if (sourceLocation) {
-          if (sourceLocation.locationType === 'ungrouped') {
-            const idx = list.ungroupedTabs.indexOf(draggedData);
-            if (idx !== -1) list.ungroupedTabs.splice(idx, 1);
-          } else {
-            const group = sourceLocation.groupIndex !== null && sourceLocation.groupIndex !== undefined
-              ? list.groups[sourceLocation.groupIndex]
-              : list.groups.find(g => g.id === sourceLocation.groupId);
-            if (group) {
-              const idx = group.tabs.indexOf(draggedData);
-              if (idx !== -1) group.tabs.splice(idx, 1);
-            }
+      }
+      // 無論 visualIdx 是否為 -1，都需要從源位置移除分頁
+      // （因為群組內的分頁不在 visualOrder 中，visualIdx 會是 -1）
+      if (sourceLocation) {
+        if (sourceLocation.locationType === 'ungrouped') {
+          const idx = list.ungroupedTabs.indexOf(draggedData);
+          if (idx !== -1) {
+            // 確保索引一致
+            removedUngroupedIndex = idx;
+            list.ungroupedTabs.splice(idx, 1);
           }
         } else {
-          // 向後兼容：使用 URL 查找移除
-          if (sourceGroupId === null) {
-            const idx = list.ungroupedTabs.indexOf(draggedData);
-            if (idx !== -1) list.ungroupedTabs.splice(idx, 1);
-          } else {
-            const group = list.groups.find(g => g.id === sourceGroupId);
-            if (group) {
-              const idx = group.tabs.indexOf(draggedData);
-              if (idx !== -1) group.tabs.splice(idx, 1);
-            }
+          const group = sourceLocation.groupIndex !== null && sourceLocation.groupIndex !== undefined
+            ? list.groups[sourceLocation.groupIndex]
+            : list.groups.find(g => g.id === sourceLocation.groupId);
+          if (group) {
+            const idx = group.tabs.indexOf(draggedData);
+            if (idx !== -1) group.tabs.splice(idx, 1);
+          }
+        }
+      } else {
+        // 向後兼容：使用 URL 查找移除
+        if (sourceGroupId === null) {
+          const idx = list.ungroupedTabs.indexOf(draggedData);
+          if (idx !== -1) {
+            removedUngroupedIndex = idx;
+            list.ungroupedTabs.splice(idx, 1);
+          }
+        } else {
+          const group = list.groups.find(g => g.id === sourceGroupId);
+          if (group) {
+            const idx = group.tabs.indexOf(draggedData);
+            if (idx !== -1) group.tabs.splice(idx, 1);
           }
         }
       }
@@ -688,27 +2240,426 @@ async function reorderUnitByVisualIndex(listId, draggedIdOrLocation, draggedType
   let insertIndex = Math.min(targetVisualIndex, visualOrder.length);
   if (insertIndex < 0) insertIndex = 0;
   
+  // 計算插入到未分組區域的索引（用於 delta 更新）
+  // 需要計算在移除後，插入位置對應的未分組分頁索引
+  // 注意：只有在分頁確實插入到未分組區域時，才需要設置 insertedUngroupedIndex
+  // 如果插入到群組中，則不需要設置（因為會由 moveTabWithinOrBetweenGroups 處理）
+  if (draggedType === 'tab') {
+    // 計算插入位置之前有多少個未分組分頁
+    let ungroupedCountBeforeInsert = 0;
+    // 如果 insertIndex >= visualOrder.length，計算所有未分組分頁的數量
+    // 如果 insertIndex < visualOrder.length，計算插入位置之前的未分組分頁數量
+    const maxIndex = Math.min(insertIndex, visualOrder.length);
+    for (let i = 0; i < maxIndex; i++) {
+      if (visualOrder[i].type === 'tab') {
+        ungroupedCountBeforeInsert++;
+      }
+    }
+    // 檢查插入位置是否在未分組區域內
+    // 插入到未分組區域的情況包括：
+    // 1. 插入位置指向未分組分頁
+    // 2. 插入位置指向群組（插入到群組前面，意味著插入到未分組區域）
+    // 3. 插入到群組後面（插入位置在群組之後，意味著插入到未分組區域）
+    // 4. 插入到最後（無論最後一個元素是什麼，都可以插入未分組分頁）
+    let isInsertingToUngrouped = false;
+    if (insertIndex < visualOrder.length) {
+      // 插入位置指向一個元素
+      const insertTarget = visualOrder[insertIndex];
+      if (insertTarget?.type === 'tab') {
+        // 插入位置指向未分組分頁
+        isInsertingToUngrouped = true;
+        insertedUngroupedIndex = ungroupedCountBeforeInsert;
+      } else if (insertTarget?.type === 'group') {
+        // 插入位置指向群組（插入到群組前面）
+        // 這意味著插入到未分組區域，因為群組前面應該是未分組分頁的位置
+        isInsertingToUngrouped = true;
+        insertedUngroupedIndex = ungroupedCountBeforeInsert;
+      }
+      
+      // 檢查插入位置之前的元素是否是群組（插入到群組後面）
+      if (insertIndex > 0) {
+        const prevElement = visualOrder[insertIndex - 1];
+        if (prevElement?.type === 'group') {
+          // 插入位置之前的元素是群組，意味著插入到群組後面
+          // insertedUngroupedIndex 應該等於該群組的 _insertAfterUngroupedIndex
+          insertedUngroupedIndex = prevElement.data._insertAfterUngroupedIndex ?? ungroupedCountBeforeInsert;
+          insertAfterGroup = true;
+        }
+      }
+    } else {
+      // 插入到最後（insertIndex >= visualOrder.length）
+      // 這意味著插入到清單末尾，無論最後一個元素是什麼，都可以插入未分組分頁
+      // 如果最後一個元素是群組，插入到群組後面，應該被視為插入到未分組區域
+      // 如果最後一個元素是未分組分頁，也應該被視為插入到未分組區域
+      isInsertingToUngrouped = true;
+      
+      // 當插入到最後時，如果最後一個元素是群組，insertedUngroupedIndex 應該等於該群組的 _insertAfterUngroupedIndex
+      // 如果最後一個元素是未分組分頁，insertedUngroupedIndex 應該等於 ungroupedCountBeforeInsert
+      if (visualOrder.length > 0) {
+        const lastElement = visualOrder[visualOrder.length - 1];
+        if (lastElement?.type === 'group') {
+          // 插入到群組後面，insertedUngroupedIndex 應該等於該群組的 _insertAfterUngroupedIndex
+          insertedUngroupedIndex = lastElement.data._insertAfterUngroupedIndex ?? ungroupedCountBeforeInsert;
+          insertAfterGroup = true;
+        } else {
+          // 插入到未分組分頁後面
+          insertedUngroupedIndex = ungroupedCountBeforeInsert;
+        }
+      } else {
+        // 清單為空
+        insertedUngroupedIndex = 0;
+      }
+    }
+  }
+  
   visualOrder.splice(insertIndex, 0, { type: draggedType, data: draggedData });
 
   // Debug Log: After
   console.log('[Reorder] Order After:', visualOrder.map((u, i) => `${i}:${u.type === 'tab' ? 'Tab' : 'Grp'}(${u.type==='tab'?u.data.url:u.data.name})`));
 
+  // 使用 syncStateFromVisualOrder 重建 ungroupedTabs 和群組順序
+  // 但不再更新 _insertAfterUngroupedIndex（由 delta 更新函數負責）
   syncStateFromVisualOrder(list, visualOrder);
+  
+  // 使用 delta 方式更新 _insertAfterUngroupedIndex
+  if (draggedType === 'tab') {
+    if (sourceGroupId === null) {
+      // 未分組分頁移動
+      if (removedUngroupedIndex !== null && insertedUngroupedIndex !== null) {
+        // 未分組分頁在未分組區域內移動
+        // 先處理移除，再處理插入（插入索引需要根據移除調整）
+        if (removedUngroupedIndex < insertedUngroupedIndex) {
+          // 如果移除位置在插入位置之前，插入索引需要 -1（因為已經移除了）
+          updateInsertAfterUngroupedIndexDelta(list, removedUngroupedIndex, null);
+          // 如果插入到群組後面，需要特殊處理：更新所有在該群組之後的群組（在視覺順序中）
+          if (insertAfterGroup && insertIndex > 0) {
+            const prevGroup = visualOrder[insertIndex - 1];
+            if (prevGroup && prevGroup.type === 'group') {
+              // 找到所有在該群組之後的群組（在視覺順序中），並更新它們的 _insertAfterUngroupedIndex
+              const prevGroupId = prevGroup.data.id;
+              const adjustedInsertedIndex = insertedUngroupedIndex - 1;
+              for (let i = insertIndex; i < visualOrder.length; i++) {
+                const unit = visualOrder[i];
+                if (unit.type === 'group' && unit.data.id !== prevGroupId) {
+                  if (typeof unit.data._insertAfterUngroupedIndex === 'number' && 
+                      unit.data._insertAfterUngroupedIndex >= adjustedInsertedIndex) {
+                    unit.data._insertAfterUngroupedIndex++;
+                  }
+                }
+              }
+            } else {
+              updateInsertAfterUngroupedIndexDelta(list, null, insertedUngroupedIndex - 1, insertAfterGroup);
+            }
+          } else {
+            updateInsertAfterUngroupedIndexDelta(list, null, insertedUngroupedIndex - 1, insertAfterGroup);
+          }
+        } else {
+          // 如果移除位置在插入位置之後或相同，先移除，再插入
+          updateInsertAfterUngroupedIndexDelta(list, removedUngroupedIndex, null);
+          // 如果插入到群組後面，需要特殊處理：更新所有在該群組之後的群組（在視覺順序中）
+          if (insertAfterGroup && insertIndex > 0) {
+            const prevGroup = visualOrder[insertIndex - 1];
+            if (prevGroup && prevGroup.type === 'group') {
+              // 找到所有在該群組之後的群組（在視覺順序中），並更新它們的 _insertAfterUngroupedIndex
+              // 注意：在移除之後，prevGroup 的 _insertAfterUngroupedIndex 可能已經改變
+              // 所以我們需要從 list.groups 中獲取最新的 _insertAfterUngroupedIndex
+              const prevGroupId = prevGroup.data.id;
+              const prevGroupInList = list.groups.find(g => g.id === prevGroupId);
+              const adjustedInsertedIndex = prevGroupInList?._insertAfterUngroupedIndex ?? insertedUngroupedIndex;
+              for (let i = insertIndex; i < visualOrder.length; i++) {
+                const unit = visualOrder[i];
+                if (unit.type === 'group' && unit.data.id !== prevGroupId) {
+                  // 從 list.groups 中獲取最新的群組對象
+                  const groupInList = list.groups.find(g => g.id === unit.data.id);
+                  if (groupInList && typeof groupInList._insertAfterUngroupedIndex === 'number' && 
+                      groupInList._insertAfterUngroupedIndex >= adjustedInsertedIndex) {
+                    groupInList._insertAfterUngroupedIndex++;
+                  }
+                }
+              }
+            } else {
+              updateInsertAfterUngroupedIndexDelta(list, null, insertedUngroupedIndex, insertAfterGroup);
+            }
+          } else {
+            updateInsertAfterUngroupedIndexDelta(list, null, insertedUngroupedIndex, insertAfterGroup);
+          }
+        }
+      } else if (removedUngroupedIndex !== null) {
+        // 從未分組區域移出（移入群組的情況由 moveTabWithinOrBetweenGroups 處理，這裡不應該發生）
+        // 但為了安全，還是處理一下
+        updateInsertAfterUngroupedIndexDelta(list, removedUngroupedIndex, null);
+      } else if (insertedUngroupedIndex !== null) {
+        // 移入未分組區域（跨清單拖曳）
+        // 如果插入到群組後面，需要特殊處理：更新所有在該群組之後的群組（在視覺順序中）
+        if (insertAfterGroup && insertIndex > 0) {
+          const prevGroup = visualOrder[insertIndex - 1];
+          if (prevGroup && prevGroup.type === 'group') {
+            // 找到所有在該群組之後的群組（在視覺順序中），並更新它們的 _insertAfterUngroupedIndex
+            // 注意：需要從 list.groups 中獲取最新的 _insertAfterUngroupedIndex
+            const prevGroupId = prevGroup.data.id;
+            const prevGroupInList = list.groups.find(g => g.id === prevGroupId);
+            const adjustedInsertedIndex = prevGroupInList?._insertAfterUngroupedIndex ?? insertedUngroupedIndex;
+            for (let i = insertIndex; i < visualOrder.length; i++) {
+              const unit = visualOrder[i];
+              if (unit.type === 'group' && unit.data.id !== prevGroupId) {
+                // 從 list.groups 中獲取最新的群組對象
+                const groupInList = list.groups.find(g => g.id === unit.data.id);
+                if (groupInList && typeof groupInList._insertAfterUngroupedIndex === 'number' && 
+                    groupInList._insertAfterUngroupedIndex >= adjustedInsertedIndex) {
+                  groupInList._insertAfterUngroupedIndex++;
+                }
+              }
+            }
+          } else {
+            updateInsertAfterUngroupedIndexDelta(list, null, insertedUngroupedIndex, insertAfterGroup);
+          }
+        } else {
+          updateInsertAfterUngroupedIndexDelta(list, null, insertedUngroupedIndex, insertAfterGroup);
+        }
+      }
+    } else if (sourceGroupId !== null && insertedUngroupedIndex !== null) {
+      // 從群組移出到未分組區域
+      // 未分組分頁數量增加，需要更新所有受影響群組的 _insertAfterUngroupedIndex
+      // 如果插入到群組後面，需要特殊處理：更新所有在該群組之後的群組（在視覺順序中）
+      if (insertAfterGroup && insertIndex > 0) {
+        const prevGroup = visualOrder[insertIndex - 1];
+        if (prevGroup && prevGroup.type === 'group') {
+          // 找到所有在該群組之後的群組（在視覺順序中），並更新它們的 _insertAfterUngroupedIndex
+          // 注意：需要從 list.groups 中獲取最新的 _insertAfterUngroupedIndex
+          const prevGroupId = prevGroup.data.id;
+          const prevGroupInList = list.groups.find(g => g.id === prevGroupId);
+          const adjustedInsertedIndex = prevGroupInList?._insertAfterUngroupedIndex ?? insertedUngroupedIndex;
+          for (let i = insertIndex; i < visualOrder.length; i++) {
+            const unit = visualOrder[i];
+            if (unit.type === 'group' && unit.data.id !== prevGroupId) {
+              // 從 list.groups 中獲取最新的群組對象
+              const groupInList = list.groups.find(g => g.id === unit.data.id);
+              if (groupInList && typeof groupInList._insertAfterUngroupedIndex === 'number' && 
+                  groupInList._insertAfterUngroupedIndex >= adjustedInsertedIndex) {
+                groupInList._insertAfterUngroupedIndex++;
+              }
+            }
+          }
+        } else {
+          updateInsertAfterUngroupedIndexDelta(list, null, insertedUngroupedIndex, insertAfterGroup);
+        }
+      } else {
+        updateInsertAfterUngroupedIndexDelta(list, null, insertedUngroupedIndex, insertAfterGroup);
+      }
+    }
+  }
 
   try {
     // 如果是跨清單拖曳，需要更新兩個清單
     if (isCrossList) {
       const sourceList = allLists.find((l) => l.id === sourceListId);
       if (sourceList) {
+        // 重要：如果從來源清單移出未分組分頁，使用 delta 更新來源清單的 _insertAfterUngroupedIndex
+        if (sourceRemovedUngroupedIndex !== null) {
+          updateInsertAfterUngroupedIndexDelta(sourceList, sourceRemovedUngroupedIndex, null);
+        }
         await persistGroupsOrder(sourceListId, sourceList.groups || [], sourceList.ungroupedTabs || []);
       }
     }
+    
     await persistGroupsOrder(listId, list.groups || [], list.ungroupedTabs || []);
     await fetchAllLists();
     console.log('%c[Reorder] Success & Persisted', 'color: green;');
     showStatus(isCrossList ? '已移動分頁' : '已更新排序', 'success');
   } catch (error) {
     console.error('[Reorder] Failed:', error);
+    showStatus('無法更新排序', 'error');
+  }
+}
+
+/**
+ * 處理分頁在群組內或群組之間的移動
+ * @param {string} listId - 目標清單 ID
+ * @param {string} draggedTabUrl - 被拖曳的分頁 URL
+ * @param {string|null} sourceGroupId - 來源群組 ID（null 表示未分組）
+ * @param {string} targetGroupId - 目標群組 ID
+ * @param {number} targetTabIndex - 目標分頁索引（在目標群組中的位置）
+ * @param {string|null} sourceListId - 來源清單 ID
+ * @param {Object|null} sourceLocation - 來源位置對象
+ */
+async function moveTabWithinOrBetweenGroups(listId, draggedTabUrl, sourceGroupId, targetGroupId, targetTabIndex, sourceListId = null, sourceLocation = null) {
+  const isCrossList = sourceListId && sourceListId !== listId;
+  const list = allLists.find(l => l.id === listId);
+  if (!list) {
+    console.error('[MoveTab] Target list not found:', listId);
+    return;
+  }
+  
+  console.log(`%c[MoveTab] Start: URL=${draggedTabUrl}, SourceGroup=${sourceGroupId}, TargetGroup=${targetGroupId}, TargetIndex=${targetTabIndex}`, 'color: #2563eb; font-weight: bold;');
+  
+  // 獲取被拖曳的分頁對象
+  let draggedTab = null;
+  
+  // 記錄移除未分組分頁的索引（用於 delta 更新）
+  let removedUngroupedIndex = null;
+  let sourceRemovedUngroupedIndex = null; // 跨清單拖曳時，來源清單的移除索引
+  
+  if (isCrossList) {
+    // 跨清單拖曳：從來源清單獲取分頁
+    if (sourceLocation) {
+      const sourceList = allLists.find(l => l.id === sourceListId);
+      if (sourceList) {
+        const tabInfo = getTabByLocation(sourceList, sourceLocation);
+        if (tabInfo) {
+          draggedTab = tabInfo.tab;
+          // 從來源清單移除
+          if (sourceLocation.locationType === 'ungrouped') {
+            // 記錄移除前的索引
+            sourceRemovedUngroupedIndex = sourceLocation.tabIndex;
+            sourceList.ungroupedTabs.splice(sourceLocation.tabIndex, 1);
+          } else {
+            const group = sourceLocation.groupIndex !== null && sourceLocation.groupIndex !== undefined
+              ? sourceList.groups[sourceLocation.groupIndex]
+              : sourceList.groups?.find(g => g.id === sourceLocation.groupId);
+            if (group) {
+              group.tabs.splice(sourceLocation.tabIndex, 1);
+            }
+          }
+        }
+      }
+    }
+  } else {
+    // 同清單內移動：從當前清單獲取分頁
+    if (sourceLocation) {
+      const tabInfo = getTabByLocation(list, sourceLocation);
+      if (tabInfo) {
+        draggedTab = tabInfo.tab;
+        // 從源位置移除
+        if (sourceLocation.locationType === 'ungrouped') {
+          // 記錄移除前的索引
+          removedUngroupedIndex = sourceLocation.tabIndex;
+          const idx = list.ungroupedTabs.indexOf(draggedTab);
+          if (idx !== -1) {
+            // 確保索引一致
+            removedUngroupedIndex = idx;
+            list.ungroupedTabs.splice(idx, 1);
+          }
+        } else {
+          const group = sourceLocation.groupIndex !== null && sourceLocation.groupIndex !== undefined
+            ? list.groups[sourceLocation.groupIndex]
+            : list.groups?.find(g => g.id === sourceLocation.groupId);
+          if (group) {
+            const idx = group.tabs.indexOf(draggedTab);
+            if (idx !== -1) group.tabs.splice(idx, 1);
+          }
+        }
+      }
+    } else {
+      // 向後兼容：使用 URL 查找
+      if (sourceGroupId === null) {
+        const idx = list.ungroupedTabs.findIndex(t => t.url === draggedTabUrl);
+        if (idx !== -1) {
+          draggedTab = list.ungroupedTabs[idx];
+          removedUngroupedIndex = idx;
+          list.ungroupedTabs.splice(idx, 1);
+        }
+      } else {
+        const group = list.groups.find(g => g.id === sourceGroupId);
+        if (group) {
+          const idx = group.tabs.findIndex(t => t.url === draggedTabUrl);
+          if (idx !== -1) {
+            draggedTab = group.tabs[idx];
+            group.tabs.splice(idx, 1);
+          }
+        }
+      }
+    }
+  }
+  
+  if (!draggedTab) {
+    console.error('[MoveTab] Dragged tab not found!');
+    return;
+  }
+  
+  // 獲取目標群組
+  const targetGroup = list.groups?.find(g => g.id === targetGroupId);
+  if (!targetGroup) {
+    console.error('[MoveTab] Target group not found:', targetGroupId);
+    return;
+  }
+  
+  // 確保目標群組有 tabs 陣列
+  if (!targetGroup.tabs) {
+    targetGroup.tabs = [];
+  }
+  
+  // 檢查 No-Op（同群組內移動時，如果位置沒有改變，不需要執行）
+  if (!isCrossList && sourceGroupId === targetGroupId) {
+    const sourceTabInfo = sourceLocation ? getTabByLocation(list, sourceLocation) : null;
+    if (sourceTabInfo && sourceTabInfo.tab === draggedTab) {
+      const sourceIndex = sourceTabInfo.tabIndex;
+      // 檢查是否為 No-Op（位置沒有改變）
+      // 如果目標索引等於源索引（插入到源位置之前）或等於源索引+1（插入到源位置之後），則為 No-Op
+      if (targetTabIndex === sourceIndex || targetTabIndex === sourceIndex + 1) {
+        console.log('[MoveTab] No-Op: Position unchanged');
+        return;
+      }
+    }
+  }
+  
+  // 調整目標索引（如果源位置在目標位置之前，需要減 1，因為已經移除了源元素）
+  let adjustedTargetIndex = targetTabIndex;
+  if (!isCrossList && sourceGroupId === targetGroupId) {
+    // 同群組內移動
+    const sourceTabInfo = sourceLocation ? getTabByLocation(list, sourceLocation) : null;
+    if (sourceTabInfo && sourceTabInfo.tab === draggedTab) {
+      const sourceIndex = sourceTabInfo.tabIndex;
+      // 如果源位置在目標位置之前，移除源元素後目標索引會減 1
+      if (sourceIndex < targetTabIndex) {
+        adjustedTargetIndex = targetTabIndex - 1;
+      }
+    }
+  }
+  
+  // 確保索引在有效範圍內
+  adjustedTargetIndex = Math.max(0, Math.min(adjustedTargetIndex, targetGroup.tabs.length));
+  
+  // 插入分頁到目標位置
+  targetGroup.tabs.splice(adjustedTargetIndex, 0, draggedTab);
+  
+  // 跨清單拖曳時，將分頁的釘選狀態重置為 false
+  if (isCrossList && draggedTab.pinned !== undefined) {
+    draggedTab.pinned = false;
+  }
+  
+  // 重要：使用 delta-based 方式更新 _insertAfterUngroupedIndex
+  // 情況 1：分頁從未分組區域移入群組
+  if (sourceGroupId === null && targetGroupId !== null) {
+    // 已經從 ungroupedTabs 移除，使用 delta 更新
+    if (removedUngroupedIndex !== null) {
+      updateInsertAfterUngroupedIndexDelta(list, removedUngroupedIndex, null);
+    }
+  }
+  // 情況 2：分頁從群組移出到未分組區域
+  // 注意：這個情況在 moveTabWithinOrBetweenGroups 中不會發生，因為 targetGroupId 不會為 null
+  // 如果未來需要支持，可以在這裡添加邏輯
+  
+  // 對於其他情況（同群組內移動、群組間移動），不需要更新 _insertAfterUngroupedIndex
+  // 因為未分組分頁的數量沒有改變
+  
+  // 保存變更
+  try {
+    if (isCrossList) {
+      const sourceList = allLists.find(l => l.id === sourceListId);
+      if (sourceList) {
+        // 重要：如果從來源清單的未分組區域移出分頁，使用 delta 更新來源清單的 _insertAfterUngroupedIndex
+        if (sourceRemovedUngroupedIndex !== null) {
+          updateInsertAfterUngroupedIndexDelta(sourceList, sourceRemovedUngroupedIndex, null);
+        }
+        await persistGroupsOrder(sourceListId, sourceList.groups || [], sourceList.ungroupedTabs || []);
+      }
+    }
+    await persistGroupsOrder(listId, list.groups || [], list.ungroupedTabs || []);
+    await fetchAllLists();
+    console.log('%c[MoveTab] Success & Persisted', 'color: green;');
+    showStatus(isCrossList ? '已移動分頁' : '已更新排序', 'success');
+  } catch (error) {
+    console.error('[MoveTab] Failed:', error);
     showStatus('無法更新排序', 'error');
   }
 }
@@ -1137,16 +3088,13 @@ async function handleTabDrop(event, listId, targetGroupId, targetTabUrl, targetL
   } else {
     // 同清單內移動：使用對象引用精確匹配，避免相同 URL 的問題
     if (sourceLocation.locationType === 'ungrouped') {
-      const visualOrder = buildVisualOrder(list);
-      // 使用 sourceTab 對象引用來精確匹配，而不是使用索引計數
-      const visualIdx = visualOrder.findIndex(u => u.type === 'tab' && u.data === sourceTab);
-      
-      if (visualIdx !== -1) {
-        visualOrder.splice(visualIdx, 1);
+      // 記錄移除索引（在移除之前）
+      const removedIndex = list.ungroupedTabs.indexOf(sourceTab);
+      if (removedIndex !== -1) {
         // 從源位置移除分頁
-        const idx = list.ungroupedTabs.indexOf(sourceTab);
-        if (idx !== -1) list.ungroupedTabs.splice(idx, 1);
-        syncStateFromVisualOrder(list, visualOrder); 
+        list.ungroupedTabs.splice(removedIndex, 1);
+        // 使用 delta 更新 _insertAfterUngroupedIndex
+        updateInsertAfterUngroupedIndexDelta(list, removedIndex, null);
       }
     } else {
       const sGroup = sourceLocation.groupIndex !== null && sourceLocation.groupIndex !== undefined
@@ -1478,29 +3426,231 @@ async function persistTabsOrder(listId, tabs) {
   }
 }
 
+/**
+ * 獲取可滾動的容器元素
+ * @returns {HTMLElement|null} - 可滾動的容器，優先返回 scroll container，否則返回 window
+ */
+function getScrollContainer() {
+  // 優先查找 #tabList（主要的滾動容器）
+  const tabList = document.getElementById('tabList');
+  if (tabList) {
+    const style = window.getComputedStyle(tabList);
+    const overflowY = style.overflowY;
+    // 檢查是否可滾動（overflow-y 為 auto 或 scroll，且內容高度大於容器高度）
+    if ((overflowY === 'auto' || overflowY === 'scroll') && 
+        tabList.scrollHeight > tabList.clientHeight) {
+      return tabList;
+    }
+  }
+  
+  // 如果找不到，查找源元素所在的清單容器
+  const sourceContainer = getSourceListContainer();
+  if (sourceContainer) {
+    // 檢查容器本身是否可滾動
+    const style = window.getComputedStyle(sourceContainer);
+    const overflowY = style.overflowY;
+    if ((overflowY === 'auto' || overflowY === 'scroll') && 
+        sourceContainer.scrollHeight > sourceContainer.clientHeight) {
+      return sourceContainer;
+    }
+    
+    // 查找父元素中的可滾動容器
+    let parent = sourceContainer.parentElement;
+    while (parent && parent !== document.body && parent !== document.documentElement) {
+      const parentStyle = window.getComputedStyle(parent);
+      const parentOverflowY = parentStyle.overflowY;
+      if ((parentOverflowY === 'auto' || parentOverflowY === 'scroll') && 
+          parent.scrollHeight > parent.clientHeight) {
+        return parent;
+      }
+      parent = parent.parentElement;
+    }
+  }
+  
+  // 如果找不到，使用 window（檢查 window 是否可滾動）
+  if (document.documentElement.scrollHeight > window.innerHeight) {
+    return null; // null 表示使用 window
+  }
+  
+  // 如果 window 也不可滾動，返回 null（不會觸發滾動）
+  return null;
+}
+
+/**
+ * 計算滾動速度（根據 pointer 與邊界距離）
+ * @param {number} distanceFromEdge - 距離邊界的距離（像素）
+ * @param {number} threshold - 觸發區域大小（像素）
+ * @returns {number} - 滾動速度（像素/幀），負數表示向上，正數表示向下
+ */
+function calculateScrollSpeed(distanceFromEdge, threshold) {
+  if (distanceFromEdge >= threshold) {
+    return 0; // 不在觸發區域內
+  }
+  
+  // 計算速度：距離邊界越近，速度越快
+  // 使用平滑的加速曲線（ease-out）
+  const ratio = distanceFromEdge / threshold; // 0 到 1 之間
+  const normalizedRatio = 1 - ratio; // 反轉：0 = 在邊界，1 = 在觸發區域邊緣
+  
+  // 使用平方曲線實現平滑加速
+  const speedRatio = normalizedRatio * normalizedRatio;
+  
+  // 計算速度：從最小速度到最大速度
+  const speed = AUTO_SCROLL_MIN_SPEED + 
+    (AUTO_SCROLL_MAX_SPEED - AUTO_SCROLL_MIN_SPEED) * speedRatio;
+  
+  return speed;
+}
+
+/**
+ * 執行滾動動畫（使用 requestAnimationFrame 實現連續滾動）
+ */
+function performAutoScroll() {
+  // 檢查是否應該停止滾動
+  if (!pointerDragState.isActive) {
+    stopAutoScroll();
+    return;
+  }
+  
+  // 如果速度為 0，停止滾動
+  if (currentScrollSpeed === 0) {
+    autoScrollAnimationFrame = null;
+    return;
+  }
+  
+  // 獲取滾動容器
+  const scrollContainer = getScrollContainer();
+  
+  let canScroll = true;
+  
+  if (scrollContainer) {
+    // 檢查是否到達邊界
+    const maxScroll = scrollContainer.scrollHeight - scrollContainer.clientHeight;
+    const currentScrollTop = scrollContainer.scrollTop;
+    
+    if (currentScrollSpeed < 0 && currentScrollTop <= 0) {
+      // 已到達頂部，停止向上滾動
+      canScroll = false;
+    } else if (currentScrollSpeed > 0 && currentScrollTop >= maxScroll) {
+      // 已到達底部，停止向下滾動
+      canScroll = false;
+    }
+    
+    // 執行滾動
+    if (canScroll) {
+      scrollContainer.scrollTop += currentScrollSpeed;
+    } else {
+      currentScrollSpeed = 0;
+      autoScrollAnimationFrame = null;
+      return;
+    }
+  } else {
+    // 滾動 window
+    const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+    const currentScrollY = window.scrollY;
+    
+    // 檢查是否到達邊界
+    if (currentScrollSpeed < 0 && currentScrollY <= 0) {
+      // 已到達頂部，停止向上滾動
+      canScroll = false;
+    } else if (currentScrollSpeed > 0 && currentScrollY >= maxScroll) {
+      // 已到達底部，停止向下滾動
+      canScroll = false;
+    }
+    
+    // 執行滾動
+    if (canScroll) {
+      window.scrollBy(0, currentScrollSpeed);
+    } else {
+      currentScrollSpeed = 0;
+      autoScrollAnimationFrame = null;
+      return;
+    }
+  }
+  
+  // 繼續下一幀（只要拖曳還在進行且速度不為 0）
+  if (pointerDragState.isActive && currentScrollSpeed !== 0) {
+    autoScrollAnimationFrame = requestAnimationFrame(performAutoScroll);
+  } else {
+    autoScrollAnimationFrame = null;
+  }
+}
+
+/**
+ * 停止自動捲動
+ */
+function stopAutoScroll() {
+  currentScrollSpeed = 0;
+  if (autoScrollAnimationFrame !== null) {
+    cancelAnimationFrame(autoScrollAnimationFrame);
+    autoScrollAnimationFrame = null;
+  }
+}
+
+/**
+ * 自動捲動功能（當滑鼠接近 scroll container 邊緣時）
+ * @param {PointerEvent} event - pointermove 事件
+ */
 function autoScrollDuringDrag(event) {
+  if (!pointerDragState.isActive) {
+    stopAutoScroll();
+    return;
+  }
+  
   const { clientY } = event;
-  const distanceFromTop = clientY;
-  const distanceFromBottom = window.innerHeight - clientY;
+  const scrollContainer = getScrollContainer();
   
-  // 觸發區域：適中的大小，既容易觸發又不會太敏感
-  const THRESHOLD = 130; // 130 像素（約視窗高度的 10-15%）
+  let distanceFromTop, distanceFromBottom;
   
-  // 計算捲動速度：越靠近邊緣，速度越快（動態速度）
+  if (scrollContainer) {
+    // 計算容器在視窗中的位置
+    const rect = scrollContainer.getBoundingClientRect();
+    const containerTop = rect.top;
+    const containerBottom = rect.bottom;
+    
+    // 計算 pointer 距離容器邊界的距離
+    // 只考慮 pointer 在容器範圍內的情況
+    if (clientY < containerTop) {
+      distanceFromTop = 0; // pointer 在容器上方，視為在邊界
+      distanceFromBottom = AUTO_SCROLL_THRESHOLD + 1; // 不在觸發區域
+    } else if (clientY > containerBottom) {
+      distanceFromTop = AUTO_SCROLL_THRESHOLD + 1; // 不在觸發區域
+      distanceFromBottom = 0; // pointer 在容器下方，視為在邊界
+    } else {
+      distanceFromTop = clientY - containerTop;
+      distanceFromBottom = containerBottom - clientY;
+    }
+  } else {
+    // 使用 window
+    distanceFromTop = clientY;
+    distanceFromBottom = window.innerHeight - clientY;
+  }
+  
+  // 計算滾動速度
   let scrollSpeed = 0;
   
-  if (distanceFromTop < THRESHOLD) {
-    // 向上捲動：距離頂部越近，速度越快
-    // 速度範圍：8-35 像素/次
-    const ratio = distanceFromTop / THRESHOLD; // 0 到 1 之間
-    scrollSpeed = -Math.max(8, Math.min(35, 35 * (1 - ratio)));
-    window.scrollBy(0, scrollSpeed);
-  } else if (distanceFromBottom < THRESHOLD) {
-    // 向下捲動：距離底部越近，速度越快
-    // 速度範圍：8-35 像素/次
-    const ratio = distanceFromBottom / THRESHOLD; // 0 到 1 之間
-    scrollSpeed = Math.max(8, Math.min(35, 35 * (1 - ratio)));
-    window.scrollBy(0, scrollSpeed);
+  if (distanceFromTop < AUTO_SCROLL_THRESHOLD && distanceFromTop >= 0) {
+    // 向上滾動：距離頂部越近，速度越快
+    scrollSpeed = -calculateScrollSpeed(distanceFromTop, AUTO_SCROLL_THRESHOLD);
+  } else if (distanceFromBottom < AUTO_SCROLL_THRESHOLD && distanceFromBottom >= 0) {
+    // 向下滾動：距離底部越近，速度越快
+    scrollSpeed = calculateScrollSpeed(distanceFromBottom, AUTO_SCROLL_THRESHOLD);
+  }
+  
+  // 更新滾動速度（即使動畫正在運行也要更新，以實現動態速度調整）
+  const previousSpeed = currentScrollSpeed;
+  currentScrollSpeed = scrollSpeed;
+  
+  // 如果速度不為 0 且動畫尚未啟動，啟動動畫
+  if (scrollSpeed !== 0) {
+    if (autoScrollAnimationFrame === null) {
+      // 啟動動畫
+      performAutoScroll();
+    }
+    // 如果動畫正在運行，速度會在下一幀自動使用新的 currentScrollSpeed 值
+  } else if (scrollSpeed === 0 && previousSpeed !== 0) {
+    // 速度變為 0，停止動畫
+    stopAutoScroll();
   }
 }
 
@@ -1977,8 +4127,8 @@ async function togglePinForUngroupedTab(listId, tabUrl, shouldPin) {
     }
   }
 
-  // 4. [關鍵修復]：利用 syncStateFromVisualOrder 寫回資料
-  // 這會自動根據新的視覺順序，重新計算群組的 _insertAfterUngroupedIndex
+  // 4. 利用 syncStateFromVisualOrder 寫回資料
+  // 注意：釘選/取消釘選只改變未分組分頁的順序，不改變數量，所以不需要更新 _insertAfterUngroupedIndex
   syncStateFromVisualOrder(list, visualOrder);
 
   // 5. 儲存
@@ -3033,9 +5183,6 @@ function renderGroupsForList(list, isCurrentList = false) {
     let currentTabStartIndex = 0;
     
     visualOrder.forEach((unit, index) => {
-      const nextUnit = visualOrder[index + 1];
-      const needsTailSlot = !nextUnit || nextUnit.type === 'group';
-      
       if (unit.type === 'tab') {
         currentTabBatch.push(unit.data);
       } else {
@@ -3044,58 +5191,28 @@ function renderGroupsForList(list, isCurrentList = false) {
             listId, 
             currentTabBatch, 
             isCurrentList, 
-            currentTabStartIndex, 
-            false
+            currentTabStartIndex
           );
           groupsContainer.appendChild(tabsContainer);
           currentTabStartIndex += currentTabBatch.length;
           currentTabBatch = [];
-          
-          const tailSlotContainer = document.createElement('ul');
-          tailSlotContainer.className = 'tabs-container ungrouped-tabs';
-          const tailSlot = createUngroupedTailSlot(listId, 'between-groups', index);
-          tailSlotContainer.appendChild(tailSlot);
-          groupsContainer.appendChild(tailSlotContainer);
         }
         
         const groupIndex = groups.indexOf(unit.data);
         const groupElement = renderGroup(listId, unit.data, groupIndex, isCurrentList);
         groupsContainer.appendChild(groupElement);
-        
-        if (needsTailSlot) {
-          const tailSlotContainer = document.createElement('ul');
-          tailSlotContainer.className = 'tabs-container ungrouped-tabs';
-          const tailSlot = createUngroupedTailSlot(listId, nextUnit ? 'between-groups' : 'end', index + 1);
-          tailSlotContainer.appendChild(tailSlot);
-          groupsContainer.appendChild(tailSlotContainer);
-        }
       }
     });
     
     if (currentTabBatch.length > 0) {
-      const lastTabVisualIndex = visualOrder.findIndex((u, idx) => 
-        u.type === 'tab' && currentTabBatch.includes(u.data) && 
-        (idx === visualOrder.length - 1 || visualOrder[idx + 1].type !== 'tab')
-      );
-      const hasGroupsAfter = lastTabVisualIndex >= 0 && 
-        visualOrder.some((u, idx) => idx > lastTabVisualIndex && u.type === 'group');
-      
       const tabsContainer = renderUngroupedTabs(
         listId, 
         currentTabBatch, 
         isCurrentList, 
         currentTabStartIndex, 
-        !hasGroupsAfter
+        false
       );
       groupsContainer.appendChild(tabsContainer);
-      
-      if (hasGroupsAfter && lastTabVisualIndex >= 0) {
-        const tailSlotContainer = document.createElement('ul');
-        tailSlotContainer.className = 'tabs-container ungrouped-tabs';
-        const tailSlot = createUngroupedTailSlot(listId, 'between-groups', lastTabVisualIndex + 1);
-        tailSlotContainer.appendChild(tailSlot);
-        groupsContainer.appendChild(tailSlotContainer);
-      }
     }
   } else {
     let currentTabBatch = [];
@@ -3110,8 +5227,7 @@ function renderGroupsForList(list, isCurrentList = false) {
             listId, 
             currentTabBatch, 
             isCurrentList, 
-            currentTabStartIndex, 
-            false
+            currentTabStartIndex
           );
           groupsContainer.appendChild(tabsContainer);
           currentTabStartIndex += currentTabBatch.length;
@@ -3128,105 +5244,25 @@ function renderGroupsForList(list, isCurrentList = false) {
         listId, 
         currentTabBatch, 
         isCurrentList, 
-        currentTabStartIndex, 
-        true
+        currentTabStartIndex
       );
       groupsContainer.appendChild(tabsContainer);
     }
   }
 
-  if (isPageView && groups.length > 0) {
-    const groupTailDrop = document.createElement('div');
-    groupTailDrop.className = 'group-tail-drop-target';
-
-    const placeholder = document.createElement('div');
-    placeholder.className = 'group-tail-drop-placeholder';
-    groupTailDrop.appendChild(placeholder);
-
-    groupTailDrop.addEventListener('dragover', (event) => {
-      if (dragState && dragState.type === 'group') {
-        event.preventDefault();
-        event.stopPropagation();
-        handleDragOver(event);
-      }
-    });
-
-    groupTailDrop.addEventListener('dragenter', (event) => {
-      if (dragState && dragState.type === 'group') {
-        event.preventDefault();
-        event.stopPropagation();
-        handleDragEnter(event);
-      }
-    });
-
-    groupTailDrop.addEventListener('drop', (event) => {
-      if (dragState && dragState.type === 'group') {
-        handleGroupTailDrop(event, listId);
-      }
-    });
-
-    groupsContainer.appendChild(groupTailDrop);
-  }
-
   return groupsContainer;
 }
 
-function createUngroupedTailSlot(listId, positionHint = 'end', visualIndex = null) {
-  const tailDropItem = document.createElement('li');
-  tailDropItem.className = 'tab-tail-drop-target';
-  tailDropItem.dataset.positionHint = positionHint;
-  if (visualIndex !== null) {
-    tailDropItem.dataset.visualIndex = visualIndex;
-  }
-
-  const placeholder = document.createElement('div');
-  placeholder.className = 'tab-tail-drop-placeholder';
-  tailDropItem.appendChild(placeholder);
-
-  const isAllowed = () => dragState && (dragState.type === 'tab' || dragState.type === 'group');
-
-  tailDropItem.addEventListener('dragover', (event) => {
-    if (isAllowed()) {
-      event.preventDefault();
-      event.stopPropagation();
-      handleDragOver(event);
-    }
-  });
-
-  tailDropItem.addEventListener('dragenter', (event) => {
-    if (isAllowed()) {
-      event.preventDefault();
-      event.stopPropagation();
-      handleDragEnter(event);
-    }
-  });
-
-  tailDropItem.addEventListener('drop', (event) => {
-    if (isAllowed()) {
-      const visualIndex = tailDropItem.dataset.visualIndex ? 
-        parseInt(tailDropItem.dataset.visualIndex, 10) : null;
-      handleUngroupedTailDrop(event, listId, positionHint, visualIndex);
-    }
-  });
-
-  return tailDropItem;
-}
-
-function renderUngroupedTabs(listId, tabs, isCurrentList, startIndex = 0, includeTailSlot = true) {
+function renderUngroupedTabs(listId, tabs, isCurrentList, startIndex = 0) {
   const container = document.createElement('ul');
   container.className = 'tabs-container ungrouped-tabs';
   
   tabs.forEach((tab, index) => {
-    // 判斷是否為最後一個分頁（如果沒有 tailSlot，則最後一個就是最後一個；如果有 tailSlot，則倒數第二個是最後一個分頁）
-    const isLastTab = includeTailSlot ? (index === tabs.length - 1) : (index === tabs.length - 1);
+    // 判斷是否為最後一個分頁
+    const isLastTab = index === tabs.length - 1;
     const item = renderTabInGroup(listId, null, tab, startIndex + index, isCurrentList, isLastTab, null);
     container.appendChild(item);
   });
-
-  if (isPageView && includeTailSlot) {
-    const tailSlot = createUngroupedTailSlot(listId);
-    container.appendChild(tailSlot);
-  }
 
   return container;
 }
@@ -3241,28 +5277,30 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
   groupDiv.style.borderColor = hexToRgba(groupColor, 0.3);
   
   if (isPageView) {
-    groupDiv.draggable = true;
-    groupDiv.addEventListener('dragstart', (e) => handleGroupDragStart(e, listId, group.id));
-    groupDiv.addEventListener('dragend', () => clearDragVisuals());
+    // 移除 draggable 屬性，改用 pointer events
+    // groupDiv.draggable = true;
     
-    groupDiv.addEventListener('dragover', (e) => {
-      if (dragState && dragState.type === 'tab') return;
-      if (dragState && dragState.type === 'group') {
-        e.preventDefault();
-        handleDragOver(e);
+    // 構建 location 對象（群組沒有 location，使用 groupId）
+    const location = {
+      locationType: 'group',
+      groupId: group.id,
+      groupIndex: groupIndex
+    };
+    
+    // 綁定 pointerdown 事件（新的拖曳系統）
+    groupDiv.addEventListener('pointerdown', (e) => {
+      // 只在群組標題區域觸發拖曳，避免與內部元素衝突
+      if (e.target.closest('.group-header')) {
+        handlePointerDown(e, groupDiv, 'group', location, listId);
       }
     });
-    groupDiv.addEventListener('dragenter', (e) => {
-      if (dragState && dragState.type === 'tab') return;
-      if (dragState && dragState.type === 'group') e.preventDefault();
-    });
-    groupDiv.addEventListener('drop', (e) => {
-      if (dragState && dragState.type === 'tab') return;
-      if (dragState && dragState.type === 'group') {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    });
+    
+    // 移除舊的 HTML5 DnD 事件監聽器
+    // groupDiv.addEventListener('dragstart', (e) => handleGroupDragStart(e, listId, group.id));
+    // groupDiv.addEventListener('dragend', () => clearDragVisuals());
+    // groupDiv.addEventListener('dragover', (e) => { ... });
+    // groupDiv.addEventListener('dragenter', (e) => { ... });
+    // groupDiv.addEventListener('drop', (e) => { ... });
   }
 
   const groupHeader = document.createElement('div');
@@ -3273,29 +5311,27 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
   groupHeader.style.backgroundColor = hexToRgba(groupColor, 0.1);
   
   if (isPageView) {
-    groupHeader.draggable = true;
-    groupHeader.addEventListener('dragstart', (e) => handleGroupDragStart(e, listId, group.id));
-    groupHeader.addEventListener('dragend', () => clearDragVisuals());
-
-    groupHeader.addEventListener('dragover', (e) => {
-      if (dragState && dragState.type === 'group') {
-        e.preventDefault();
-        e.stopPropagation();
-        handleDragOver(e);
-      }
+    // 移除 draggable 屬性，改用 pointer events
+    // groupHeader.draggable = true;
+    
+    // 構建 location 對象（群組沒有 location，使用 groupId）
+    const location = {
+      locationType: 'group',
+      groupId: group.id,
+      groupIndex: groupIndex
+    };
+    
+    // 綁定 pointerdown 事件（新的拖曳系統）
+    groupHeader.addEventListener('pointerdown', (e) => {
+      handlePointerDown(e, groupDiv, 'group', location, listId);
     });
-    groupHeader.addEventListener('dragenter', (e) => {
-      if (dragState && dragState.type === 'group') {
-        e.preventDefault();
-        e.stopPropagation();
-        handleDragEnter(e);
-      }
-    });
-    groupHeader.addEventListener('drop', (e) => {
-      if (dragState && dragState.type === 'group') {
-        handleGroupDrop(e, listId, group.id);
-      }
-    });
+    
+    // 移除舊的 HTML5 DnD 事件監聽器
+    // groupHeader.addEventListener('dragstart', (e) => handleGroupDragStart(e, listId, group.id));
+    // groupHeader.addEventListener('dragend', () => clearDragVisuals());
+    // groupHeader.addEventListener('dragover', (e) => { ... });
+    // groupHeader.addEventListener('dragenter', (e) => { ... });
+    // groupHeader.addEventListener('drop', (e) => { ... });
   }
   
   // 添加收合/展開按鈕
@@ -3436,37 +5472,39 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
     tabsContainer.appendChild(tabElement);
   });
 
-  if (isPageView) {
-    const tailDropItem = document.createElement('li');
-    tailDropItem.className = 'tab-tail-drop-target';
-
-    const placeholder = document.createElement('div');
-    placeholder.className = 'tab-tail-drop-placeholder';
-    tailDropItem.appendChild(placeholder);
-
-    tailDropItem.addEventListener('dragover', (event) => {
-      if (dragState && dragState.type === 'tab') {
-        event.preventDefault();
-        event.stopPropagation();
-        handleDragOver(event);
-      }
-    });
-
-    tailDropItem.addEventListener('dragenter', (event) => {
-      if (dragState && dragState.type === 'tab') {
-        event.preventDefault();
-        event.stopPropagation();
-        handleDragEnter(event);
-      }
-    });
-
-    tailDropItem.addEventListener('drop', (event) => {
-      if (dragState && dragState.type === 'tab') {
-        handleGroupTailTabDrop(event, listId, group.id);
-      }
-    });
-
-    tabsContainer.appendChild(tailDropItem);
+  // 如果群組是空的，添加一個 drop target 區域
+  if (sortedTabs.length === 0 && isPageView) {
+    const emptyDropTarget = document.createElement('li');
+    emptyDropTarget.className = 'empty-group-drop-target';
+    emptyDropTarget.dataset.groupId = group.id;
+    emptyDropTarget.dataset.dragType = 'group-empty';
+    
+    // 設置最小高度，使其可見且易於拖曳
+    emptyDropTarget.style.cssText = `
+      min-height: 30px !important;
+      height: 30px !important;
+      border: 2px dashed transparent !important;
+      border-radius: 4px !important;
+      margin: 4px 0 !important;
+      padding: 0 !important;
+      display: list-item !important;
+      box-sizing: border-box !important;
+      transition: border-color 0.2s ease !important;
+    `;
+    
+    // 添加提示文字（可選）
+    const hintText = document.createElement('div');
+    hintText.textContent = '拖曳分頁到此處加入群組';
+    hintText.style.cssText = `
+      color: #94a3b8 !important;
+      font-size: 0.85rem !important;
+      text-align: center !important;
+      padding: 8px 8px !important;
+      pointer-events: none !important;
+    `;
+    emptyDropTarget.appendChild(hintText);
+    
+    tabsContainer.appendChild(emptyDropTarget);
   }
 
   groupDiv.appendChild(tabsContainer);
@@ -3483,60 +5521,37 @@ function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList, isLastT
   }
   
   if (isPageView) {
-    item.draggable = true;
+    // 移除 draggable 屬性，改用 pointer events
+    // item.draggable = true;
     item.dataset.tabUrl = tab.url;
     item.dataset.groupId = groupId || 'ungrouped';
-    item.addEventListener('dragstart', (e) => handleTabDragStart(e, listId, groupId, tab.url, tabIndex, groupIndex));
-    item.addEventListener('dragend', () => clearDragVisuals());
-    item.addEventListener('dragover', (e) => {
-      if (dragState && (dragState.type === 'tab' || dragState.type === 'group')) {
-        e.preventDefault();
-        e.stopPropagation();
-        handleDragOver(e);
-      }
+    
+    // 構建 location 對象
+    const location = groupId && groupId !== 'ungrouped' && groupId !== null
+      ? {
+          locationType: 'group',
+          groupId: groupId,
+          groupIndex: groupIndex,
+          tabIndex: tabIndex
+        }
+      : {
+          locationType: 'ungrouped',
+          groupId: null,
+          groupIndex: null,
+          tabIndex: tabIndex
+        };
+    
+    // 綁定 pointerdown 事件（新的拖曳系統）
+    item.addEventListener('pointerdown', (e) => {
+      handlePointerDown(e, item, 'tab', location, listId);
     });
-    item.addEventListener('dragenter', (e) => {
-      if (dragState && (dragState.type === 'tab' || dragState.type === 'group')) {
-        e.preventDefault();
-        e.stopPropagation();
-        handleDragEnter(e);
-      }
-    });
-    item.addEventListener('drop', (e) => {
-      if (dragState && dragState.type === 'tab') {
-        // 構建目標分頁的 location 對象
-        const targetLocation = groupId && groupId !== 'ungrouped' && groupId !== null
-          ? {
-              locationType: 'group',
-              groupId: groupId,
-              groupIndex: groupIndex,
-              tabIndex: tabIndex
-            }
-          : {
-              locationType: 'ungrouped',
-              groupId: null,
-              groupIndex: null,
-              tabIndex: tabIndex
-            };
-        handleTabDrop(e, listId, groupId, tab.url, targetLocation);
-      } else if (dragState && dragState.type === 'group') {
-        // 構建目標分頁的 location 對象
-        const targetLocation = groupId && groupId !== 'ungrouped' && groupId !== null
-          ? {
-              locationType: 'group',
-              groupId: groupId,
-              groupIndex: groupIndex,
-              tabIndex: tabIndex
-            }
-          : {
-              locationType: 'ungrouped',
-              groupId: null,
-              groupIndex: null,
-              tabIndex: tabIndex
-            };
-        handleGroupDropOnTab(e, listId, groupId, tab.url, targetLocation);
-      }
-    });
+    
+    // 移除舊的 HTML5 DnD 事件監聽器
+    // item.addEventListener('dragstart', (e) => handleTabDragStart(e, listId, groupId, tab.url, tabIndex, groupIndex));
+    // item.addEventListener('dragend', () => clearDragVisuals());
+    // item.addEventListener('dragover', (e) => { ... });
+    // item.addEventListener('dragenter', (e) => { ... });
+    // item.addEventListener('drop', (e) => { ... });
   }
 
   const titleRow = document.createElement('div');
@@ -3932,57 +5947,14 @@ function renderTabsForList(list, isCurrentList = false) {
   tabsContainer.className = 'tabs-container';
   tabsContainer.dataset.listId = listId; // 標記清單 ID，方便跨清單拖曳
   
-  // 為 tabs-container 添加拖曳處理，支援跨清單拖曳（包括空清單）
-  if (isPageView) {
-    tabsContainer.addEventListener('dragover', handleDragOver);
-    tabsContainer.addEventListener('dragenter', (event) => {
-      event.preventDefault();
-      if (dragState && dragState.listId !== listId) {
-        tabsContainer.classList.add('drag-over-container');
-      }
-    });
-    tabsContainer.addEventListener('dragleave', (event) => {
-      // 只有當離開整個容器時才移除樣式
-      if (!tabsContainer.contains(event.relatedTarget)) {
-        tabsContainer.classList.remove('drag-over-container');
-      }
-    });
-    tabsContainer.addEventListener('drop', async (event) => {
-      event.preventDefault();
-      tabsContainer.classList.remove('drag-over-container');
-      
-      if (!dragState || dragState.listId === listId) {
-        clearDragVisuals();
-        return;
-      }
-
-      // 跨清單拖曳到空清單
-      const sourceList = allLists.find((l) => l.id === dragState.listId);
-      if (!sourceList || !sourceList.tabs || dragState.index < 0 || dragState.index >= sourceList.tabs.length) {
-        clearDragVisuals();
-        return;
-      }
-
-      const movedTab = sourceList.tabs[dragState.index];
-      sourceList.tabs.splice(dragState.index, 1);
-      if (!list.tabs) {
-        list.tabs = [];
-      }
-      list.tabs.push(movedTab);
-
-      clearDragVisuals();
-
-      try {
-        await persistTabsOrder(dragState.listId, sourceList.tabs);
-        await persistTabsOrder(listId, list.tabs);
-        await fetchAllLists();
-        showStatus('已移動分頁', 'success');
-      } catch (error) {
-        console.error('移動分頁失敗:', error);
-        showStatus('無法移動分頁', 'error');
-      }
-    });
-  }
+  // 移除舊的 HTML5 DnD 事件監聽器
+  // TODO: 階段 2 將實作新的碰撞檢測和 drop 邏輯
+  // if (isPageView) {
+  //   tabsContainer.addEventListener('dragover', handleDragOver);
+  //   tabsContainer.addEventListener('dragenter', (event) => { ... });
+  //   tabsContainer.addEventListener('dragleave', (event) => { ... });
+  //   tabsContainer.addEventListener('drop', async (event) => { ... });
+  // }
   
   if (!tabs.length) {
     const empty = document.createElement('li');
@@ -3994,14 +5966,30 @@ function renderTabsForList(list, isCurrentList = false) {
   tabs.forEach((tab, index) => {
     const item = document.createElement('li');
     if (isPageView) {
-      item.draggable = true;
+      // 移除 draggable 屬性，改用 pointer events
+      // item.draggable = true;
       item.dataset.index = index;
       item.dataset.listId = listId; // 標記清單 ID
-      item.addEventListener('dragstart', (event) => handleDragStart(event, listId, index));
-      item.addEventListener('dragend', () => clearDragVisuals());
-      item.addEventListener('dragover', handleDragOver);
-      item.addEventListener('dragenter', handleDragEnter);
-      item.addEventListener('drop', (event) => handleDrop(event, list));
+      
+      // 構建 location 對象（舊的扁平結構使用 index）
+      const location = {
+        locationType: 'ungrouped',
+        groupId: null,
+        groupIndex: null,
+        tabIndex: index
+      };
+      
+      // 綁定 pointerdown 事件（新的拖曳系統）
+      item.addEventListener('pointerdown', (e) => {
+        handlePointerDown(e, item, 'tab', location, listId);
+      });
+      
+      // 移除舊的 HTML5 DnD 事件監聽器
+      // item.addEventListener('dragstart', (event) => handleDragStart(event, listId, index));
+      // item.addEventListener('dragend', () => clearDragVisuals());
+      // item.addEventListener('dragover', handleDragOver);
+      // item.addEventListener('dragenter', handleDragEnter);
+      // item.addEventListener('drop', (event) => handleDrop(event, list));
     }
     const titleRow = document.createElement('div');
     titleRow.className = 'tab-title-row';
@@ -4207,30 +6195,6 @@ function renderTabsForList(list, isCurrentList = false) {
     }
     tabsContainer.appendChild(item);
   });
-
-  if (isPageView && tabs.length > 0) {
-    const tailDropItem = document.createElement('li');
-    tailDropItem.className = 'tab-tail-drop-target';
-    tailDropItem.dataset.index = String(tabs.length);
-
-    const placeholder = document.createElement('div');
-    placeholder.className = 'tab-tail-drop-placeholder';
-    tailDropItem.appendChild(placeholder);
-
-    tailDropItem.addEventListener('dragover', (event) => {
-      handleDragOver(event);
-    });
-
-    tailDropItem.addEventListener('dragenter', (event) => {
-      handleDragEnter(event);
-    });
-
-    tailDropItem.addEventListener('drop', (event) => {
-      handleDrop(event, list);
-    });
-
-    tabsContainer.appendChild(tailDropItem);
-  }
   
   return tabsContainer;
 }

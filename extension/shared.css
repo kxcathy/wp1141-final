@@ -3,6 +3,17 @@
   color: #0f172a;
 }
 
+/* 拖曳時禁止文字選取 */
+body.drag-no-select,
+body.drag-no-select * {
+  -webkit-user-select: none !important;
+  -moz-user-select: none !important;
+  -ms-user-select: none !important;
+  user-select: none !important;
+  -webkit-touch-callout: none !important;
+  -webkit-tap-highlight-color: transparent !important;
+}
+
 *,
 *::before,
 *::after {
@@ -170,6 +181,7 @@ button:disabled {
 .share-list-button {
   width: 100%;
   flex: none;
+  margin-top: 18px;
 }
 
 .share-list-button svg {
@@ -692,6 +704,12 @@ button:disabled {
   list-style: none;
   padding: 0;
   margin: 0;
+}
+
+/* 未分組分頁的容器添加左右 padding，讓內容與群組內分頁對齊 */
+.tabs-container.ungrouped-tabs {
+  padding-left: 12px;
+  padding-right: 12px;
 }
 
 .tabs-container li {
@@ -1591,24 +1609,46 @@ button:disabled {
   text-decoration: underline;
 }
 
-/* Virtual tail drop placeholder for tab lists */
-.tab-tail-drop-placeholder {
-  height: 6px;
-}
-
-/* Tail target for groups (bottom of groups list) */
-.group-tail-drop-placeholder {
-  height: 8px;
-}
-
 body[data-view="page"] .tabs-container li.dragging {
-  border: 2px dashed #0f172a;
-  background: #f1f5f9;
+  opacity: 0.3;
+  pointer-events: none;
 }
 
 body[data-view="page"] .tabs-container li.drag-over {
   outline: 2px dashed #2563eb;
   outline-offset: -4px;
+}
+
+/* 新的拖曳系統樣式 */
+.drag-preview {
+  position: fixed !important;
+  pointer-events: none !important;
+  opacity: 0.8 !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3) !important;
+  z-index: 10000 !important;
+  transition: none !important;
+  will-change: transform;
+}
+
+.drag-placeholder {
+  border: 2px dashed #6366f1 !important;
+  border-radius: 4px !important;
+  background-color: #e0e7ff !important;
+  opacity: 0.8 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  box-sizing: border-box !important;
+  min-height: 40px !important;
+  transition: transform 0.15s ease-out;
+  will-change: transform;
+  display: block !important;
+  width: 100% !important;
+}
+
+/* 群組拖曳樣式 */
+body[data-view="page"] .tab-group.dragging {
+  opacity: 0.3;
+  pointer-events: none;
 }
 
 /* 合併清單彈出視窗樣式 */
@@ -1679,9 +1719,8 @@ body[data-view="page"] .tabs-container li.drag-over {
   color: #475569;
 }
 
-/* Show drop indicator for group header and group tail targets too */
-body[data-view="page"] .group-header.drag-over,
-body[data-view="page"] .group-tail-drop-target.drag-over {
+/* Show drop indicator for group header */
+body[data-view="page"] .group-header.drag-over {
   outline: 2px dashed #2563eb;
   outline-offset: 2px;
 }
@@ -1772,11 +1811,11 @@ body[data-view="page"] .group-tail-drop-target.drag-over {
 }
 
 .group-name:hover {
-  background: #f1f5f9;
+  background: #ffffff;
 }
 
 .group-name[contenteditable="true"] {
-  background: #f8fafc;
+  background: #ffffff;
   outline: 2px solid #1936c9;
   outline-offset: -2px;
   cursor: text;
