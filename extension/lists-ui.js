@@ -8603,7 +8603,16 @@ function renderAllLists() {
   // 過濾掉空的暫存清單
   const visibleLists = allLists.filter((list) => {
     if (isStashList(list)) {
-      // 暫存清單只有在有分頁時才顯示（使用 ungroupedTabs）
+      // 暫存清單只有在有分頁時才顯示（優先使用新結構 items）
+      if (list.items && Array.isArray(list.items)) {
+        return list.items.some(item => {
+          if (item.type === 'ungroup') {
+            return item.tabs && item.tabs.length > 0;
+          }
+          return false;
+        });
+      }
+      // 向後兼容：使用舊結構
       return list.ungroupedTabs && list.ungroupedTabs.length > 0;
     }
     return true;

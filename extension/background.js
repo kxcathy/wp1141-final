@@ -79,8 +79,10 @@ function createStashList() {
     createdAt: Date.now(),
     sharedInfo: null,
     isStash: true, // 標記為暫存清單
-    groups: [], // 使用與其他清單一致的結構
-    ungroupedTabs: [] // 暫存清單的分頁都放在 ungroupedTabs 中
+    items: [], // 使用新的 items 陣列結構
+    // 保留舊欄位用於向後兼容
+    groups: [],
+    ungroupedTabs: []
   };
 }
 
@@ -98,8 +100,14 @@ function ensureStashList() {
 // 更新 extension badge 顯示暫存清單項目數量
 async function updateStashBadge() {
   const stashList = ensureStashList();
-  // 計算 ungroupedTabs 的數量（暫存清單不使用 groups）
-  const count = stashList.ungroupedTabs ? stashList.ungroupedTabs.length : 0;
+  // 計算 items 陣列中 ungroup 類型的數量（暫存清單不使用 groups）
+  let count = 0;
+  if (stashList.items && Array.isArray(stashList.items)) {
+    count = stashList.items.filter(item => item.type === 'ungroup').length;
+  } else if (stashList.ungroupedTabs) {
+    // 向後兼容：如果沒有 items，使用 ungroupedTabs
+    count = stashList.ungroupedTabs.length;
+  }
   
   if (count > 0) {
     // 顯示數量，最多顯示 99+
@@ -380,32 +388,42 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
       // 使用現有的 add-to-stash 訊息處理邏輯
       const stashList = ensureStashList();
       
-      // 確保 ungroupedTabs 存在
-      if (!stashList.ungroupedTabs) {
-        stashList.ungroupedTabs = [];
+      // 確保 items 陣列存在
+      if (!stashList.items || !Array.isArray(stashList.items)) {
+        stashList.items = [];
       }
       
-      // 檢查是否已存在相同 URL
-      const existingIndex = stashList.ungroupedTabs.findIndex((t) => t.url === linkUrl);
-      if (existingIndex !== -1) {
+      // 檢查是否已存在相同 URL（在 items 陣列中查找 ungroup 類型的 item）
+      const existingItemIndex = stashList.items.findIndex(
+        (item) => item.type === 'ungroup' && item.tabs && item.tabs.length > 0 && item.tabs[0].url === linkUrl
+      );
+      
+      if (existingItemIndex !== -1) {
         // 如果已存在，更新標題（使用新的標題邏輯）
-        stashList.ungroupedTabs[existingIndex].title = title || stashList.ungroupedTabs[existingIndex].title;
+        const existingItem = stashList.items[existingItemIndex];
+        if (existingItem.tabs && existingItem.tabs.length > 0) {
+          existingItem.tabs[0].title = title || existingItem.tabs[0].title;
+        }
         await saveState();
         await updateStashBadge();
         console.log('已更新暫存清單中的項目:', title);
         return;
       }
 
-      // 新增新項目
-      const newTab = {
-        id: generateListId(),
-        title: title,
-        url: linkUrl,
+      // 新增新項目：創建 ungroup item
+      const newItem = {
+        type: 'ungroup',
+        id: Date.now().toString(36) + Math.random().toString(36).slice(2), // 使用與 storage.js 相同的 ID 生成邏輯
         pinned: false,
-        note: ''
+        tabs: [{
+          title: title,
+          url: linkUrl,
+          pinned: false,
+          note: ''
+        }]
       };
 
-      stashList.ungroupedTabs.push(newTab);
+      stashList.items.push(newItem);
       await saveState();
       await updateStashBadge();
       console.log('已加入暫存清單:', title);
@@ -2018,16 +2036,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const stashList = ensureStashList();
       
-      // 確保 ungroupedTabs 存在
-      if (!stashList.ungroupedTabs) {
-        stashList.ungroupedTabs = [];
+      // 確保 items 陣列存在
+      if (!stashList.items || !Array.isArray(stashList.items)) {
+        stashList.items = [];
       }
       
-      // 檢查是否已存在相同 URL（避免重複）
-      const existingIndex = stashList.ungroupedTabs.findIndex((t) => t.url === tab.url);
-      if (existingIndex !== -1) {
+      // 檢查是否已存在相同 URL（在 items 陣列中查找 ungroup 類型的 item）
+      const existingItemIndex = stashList.items.findIndex(
+        (item) => item.type === 'ungroup' && item.tabs && item.tabs.length > 0 && item.tabs[0].url === tab.url
+      );
+      
+      if (existingItemIndex !== -1) {
         // 如果已存在，更新標題（可能標題有變化）
-        stashList.ungroupedTabs[existingIndex].title = tab.title || stashList.ungroupedTabs[existingIndex].title;
+        const existingItem = stashList.items[existingItemIndex];
+        if (existingItem.tabs && existingItem.tabs.length > 0) {
+          existingItem.tabs[0].title = tab.title || existingItem.tabs[0].title;
+        }
         saveState()
           .then(async () => {
             await updateStashBadge();
@@ -2046,16 +2070,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
 
-      // 新增新項目
-      const newTab = {
-        id: generateListId(),
-        title: tab.title || '未命名分頁',
-        url: tab.url,
+      // 新增新項目：創建 ungroup item
+      const newItem = {
+        type: 'ungroup',
+        id: Date.now().toString(36) + Math.random().toString(36).slice(2), // 使用與 storage.js 相同的 ID 生成邏輯
         pinned: false,
-        note: ''
+        tabs: [{
+          title: tab.title || '未命名分頁',
+          url: tab.url,
+          pinned: false,
+          note: ''
+        }]
       };
 
-      stashList.ungroupedTabs.push(newTab);
+      stashList.items.push(newItem);
 
       saveState()
         .then(async () => {
