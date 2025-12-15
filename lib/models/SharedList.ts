@@ -1,5 +1,5 @@
 import mongoose, { Schema, Model, type HydratedDocument } from 'mongoose';
-import { SharedList, WebsiteItem, TabGroup } from '@/types';
+import { SharedList, WebsiteItem, TabGroup, ListItem } from '@/types';
 
 export type SharedListDocument = HydratedDocument<SharedList>;
 
@@ -71,6 +71,41 @@ const TabGroupSchema = new Schema<TabGroup>({
   },
 }, { _id: false });
 
+// 定義 ListItem Schema（新結構）
+const ListItemSchema = new Schema<ListItem>({
+  type: {
+    type: String,
+    required: [true, '項目類型為必填'],
+    enum: ['group', 'ungroup'],
+  },
+  id: {
+    type: String,
+    required: [true, '項目 ID 為必填'],
+    trim: true,
+  },
+  color: {
+    type: String,
+    required: false,
+    trim: true,
+  },
+  name: {
+    type: String,
+    required: false,
+    trim: true,
+    maxlength: [120, '群組名稱長度不可超過 120 個字元'],
+  },
+  pinned: {
+    type: Boolean,
+    required: [true, '釘選狀態為必填'],
+    default: false,
+  },
+  tabs: {
+    type: [WebsiteItemSchema],
+    required: [true, '分頁列表為必填'],
+    default: [],
+  },
+}, { _id: false });
+
 // 定義 SharedList Schema
 const SharedListSchema = new Schema<SharedList>(
   {
@@ -113,7 +148,13 @@ const SharedListSchema = new Schema<SharedList>(
       required: [true, '過期時間為必填'],
       index: true, // 為過期時間建立索引，方便查詢和清理
     },
-    // 新結構（優先使用）
+    // 最新結構（優先使用）- items 陣列的順序即為視覺順序
+    items: {
+      type: [ListItemSchema],
+      required: false,
+      default: [],
+    },
+    // 舊結構（向後相容）
     groups: {
       type: [TabGroupSchema],
       required: false,
@@ -124,7 +165,7 @@ const SharedListSchema = new Schema<SharedList>(
       required: false,
       default: [],
     },
-    // 舊結構（向後相容）
+    // 更舊的結構（向後相容）
     websiteList: {
       type: [WebsiteItemSchema],
       required: false,
@@ -141,27 +182,55 @@ const SharedListSchema = new Schema<SharedList>(
 SharedListSchema.pre('validate', function(next) {
   const doc = this as SharedListDocument;
   
-  // 計算新結構的總分頁數
-  let newStructureTabCount = 0;
-  if (doc.ungroupedTabs && Array.isArray(doc.ungroupedTabs)) {
-    newStructureTabCount += doc.ungroupedTabs.length;
-  }
-  if (doc.groups && Array.isArray(doc.groups)) {
-    doc.groups.forEach((group) => {
-      if (group.tabs && Array.isArray(group.tabs)) {
-        newStructureTabCount += group.tabs.length;
+  // 計算最新結構（items）的總分頁數
+  let itemsTabCount = 0;
+  if (doc.items && Array.isArray(doc.items)) {
+    doc.items.forEach((item) => {
+      if (item.tabs && Array.isArray(item.tabs)) {
+        itemsTabCount += item.tabs.length;
       }
     });
   }
   
-  // 計算舊結構的分頁數
-  const oldStructureTabCount = (doc.websiteList && Array.isArray(doc.websiteList)) 
+  // 計算舊結構（groups + ungroupedTabs）的總分頁數
+  let oldStructureTabCount = 0;
+  if (doc.ungroupedTabs && Array.isArray(doc.ungroupedTabs)) {
+    oldStructureTabCount += doc.ungroupedTabs.length;
+  }
+  if (doc.groups && Array.isArray(doc.groups)) {
+    doc.groups.forEach((group) => {
+      if (group.tabs && Array.isArray(group.tabs)) {
+        oldStructureTabCount += group.tabs.length;
+      }
+    });
+  }
+  
+  // 計算更舊結構（websiteList）的分頁數
+  const legacyTabCount = (doc.websiteList && Array.isArray(doc.websiteList)) 
     ? doc.websiteList.length 
     : 0;
   
   // 至少需要一種結構且不為空
-  if (newStructureTabCount === 0 && oldStructureTabCount === 0) {
-    return next(new Error('清單必須包含至少一個分頁（使用 groups + ungroupedTabs 或 websiteList）'));
+  if (itemsTabCount === 0 && oldStructureTabCount === 0 && legacyTabCount === 0) {
+    return next(new Error('清單必須包含至少一個分頁（使用 items、groups + ungroupedTabs 或 websiteList）'));
+  }
+  
+  // 驗證 items 結構的完整性
+  if (doc.items && Array.isArray(doc.items)) {
+    for (const item of doc.items) {
+      if (item.type === 'group') {
+        if (!item.id || !item.name || !item.color) {
+          return next(new Error('群組項目必須包含 id、name 和 color'));
+        }
+      } else if (item.type === 'ungroup') {
+        if (!item.id) {
+          return next(new Error('未分組項目必須包含 id'));
+        }
+        if (!item.tabs || item.tabs.length !== 1) {
+          return next(new Error('未分組項目必須包含且僅包含一個分頁'));
+        }
+      }
+    }
   }
   
   next();

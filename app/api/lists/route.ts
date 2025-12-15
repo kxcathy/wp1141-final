@@ -3,7 +3,7 @@ import connectDB from '@/lib/db';
 import SharedListModel from '@/lib/models/SharedList';
 import { generateRandomId } from '@/utils/id-generator';
 import { parseDuration, durationToDate } from '@/utils/parse-duration';
-import { CreateListRequest, CreateListResponse, WebsiteItem, TabGroup } from '@/types';
+import { CreateListRequest, CreateListResponse, WebsiteItem, TabGroup, ListItem } from '@/types';
 
 /**
  * 將舊結構（websiteList）轉換為新結構（groups + ungroupedTabs）
@@ -29,12 +29,66 @@ function migrateOldStructureToNew(websiteList: WebsiteItem[]): { groups: TabGrou
 }
 
 /**
- * 驗證新結構的資料
+ * 驗證 items 結構的資料（最新結構）
+ * @param items 項目陣列
+ * @returns 錯誤訊息（如果無效）或 null
+ */
+function validateItemsStructure(items?: ListItem[]): string | null {
+  if (!items || !Array.isArray(items) || items.length === 0) {
+    return '清單必須包含至少一個項目';
+  }
+  
+  let totalTabCount = 0;
+  
+  for (const item of items) {
+    if (!item.type || (item.type !== 'group' && item.type !== 'ungroup')) {
+      return '每個項目必須包含有效的類型（group 或 ungroup）';
+    }
+    
+    if (!item.id) {
+      return '每個項目必須包含 id';
+    }
+    
+    if (item.type === 'group') {
+      if (!item.name || !item.color) {
+        return '群組項目必須包含 name 和 color';
+      }
+      if (!item.tabs || !Array.isArray(item.tabs)) {
+        return '群組項目必須包含 tabs 陣列';
+      }
+      totalTabCount += item.tabs.length;
+    } else if (item.type === 'ungroup') {
+      if (!item.tabs || !Array.isArray(item.tabs) || item.tabs.length !== 1) {
+        return '未分組項目必須包含且僅包含一個分頁';
+      }
+      totalTabCount += 1;
+    }
+    
+    // 驗證分頁
+    for (const tab of item.tabs) {
+      if (!tab.title || !tab.url) {
+        return '每個分頁必須包含標題和網址';
+      }
+      if (tab.note !== undefined && tab.note !== null && tab.note.length > 500) {
+        return '備註長度不可超過 500 個字元';
+      }
+    }
+  }
+  
+  if (totalTabCount === 0) {
+    return '清單必須包含至少一個分頁';
+  }
+  
+  return null;
+}
+
+/**
+ * 驗證舊結構的資料（groups + ungroupedTabs）
  * @param groups 群組陣列
  * @param ungroupedTabs 未分組分頁陣列
  * @returns 錯誤訊息（如果無效）或 null
  */
-function validateNewStructure(groups?: TabGroup[], ungroupedTabs?: WebsiteItem[]): string | null {
+function validateOldStructure(groups?: TabGroup[], ungroupedTabs?: WebsiteItem[]): string | null {
   // 計算總分頁數
   let totalTabCount = 0;
   
@@ -101,7 +155,7 @@ export async function POST(request: NextRequest) {
 
     // 解析請求 body
     const body: CreateListRequest = await request.json();
-    const { groups, ungroupedTabs, websiteList, customId, expireDays, expireMinutes, expireDuration } = body;
+    const { items, groups, ungroupedTabs, websiteList, customId, expireDays, expireMinutes, expireDuration } = body;
     const rawName = typeof body.name === 'string' ? body.name.trim() : '';
     const listName = rawName || '分享清單';
 
@@ -115,20 +169,34 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 決定使用新結構還是舊結構
+    // 決定使用哪種結構（優先順序：items > groups + ungroupedTabs > websiteList）
+    let finalItems: ListItem[] | undefined;
     let finalGroups: TabGroup[] | undefined;
     let finalUngroupedTabs: WebsiteItem[] | undefined;
     let finalWebsiteList: WebsiteItem[] | undefined;
 
-    // 優先使用新結構
-    if ((groups && Array.isArray(groups)) || (ungroupedTabs && Array.isArray(ungroupedTabs))) {
+    // 優先使用最新結構（items）
+    if (items && Array.isArray(items) && items.length > 0) {
+      const validationError = validateItemsStructure(items);
+      if (validationError) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: validationError,
+          } as CreateListResponse,
+          { status: 400 }
+        );
+      }
+      finalItems = items;
+    } else if ((groups && Array.isArray(groups)) || (ungroupedTabs && Array.isArray(ungroupedTabs))) {
+      // 使用舊結構（groups + ungroupedTabs）
       // 過濾掉空群組（tabs 為空陣列的群組）
       const filteredGroups = (groups || []).filter((group) => 
         group.tabs && Array.isArray(group.tabs) && group.tabs.length > 0
       );
       
       // 使用過濾後的群組進行驗證
-      const validationError = validateNewStructure(filteredGroups, ungroupedTabs);
+      const validationError = validateOldStructure(filteredGroups, ungroupedTabs);
       if (validationError) {
         return NextResponse.json(
           {
@@ -141,7 +209,7 @@ export async function POST(request: NextRequest) {
       finalGroups = filteredGroups;
       finalUngroupedTabs = ungroupedTabs || [];
     } else if (websiteList && Array.isArray(websiteList) && websiteList.length > 0) {
-      // 使用舊結構，自動遷移到新結構
+      // 使用更舊的結構（websiteList），自動遷移到新結構
       // 驗證舊結構
       for (const item of websiteList) {
         if (!item.title || !item.url) {
@@ -173,7 +241,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           success: false,
-          error: '清單必須包含至少一個分頁（使用 groups + ungroupedTabs 或 websiteList）',
+          error: '清單必須包含至少一個分頁（使用 items、groups + ungroupedTabs 或 websiteList）',
         } as CreateListResponse,
         { status: 400 }
       );
@@ -260,11 +328,18 @@ export async function POST(request: NextRequest) {
       url: shareUrl,
       name: listName,
       expireTime,
-      groups: finalGroups,
-      ungroupedTabs: finalUngroupedTabs,
     };
     
-    // 只有在使用舊結構時才設定 websiteList
+    // 優先設定最新結構（items）
+    if (finalItems !== undefined) {
+      listData.items = finalItems;
+    } else {
+      // 使用舊結構
+      listData.groups = finalGroups;
+      listData.ungroupedTabs = finalUngroupedTabs;
+    }
+    
+    // 只有在使用更舊結構時才設定 websiteList
     if (finalWebsiteList !== undefined) {
       listData.websiteList = finalWebsiteList;
     }

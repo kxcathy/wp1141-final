@@ -1,4 +1,4 @@
-import { loadState, persistState } from './storage.js';
+import { loadState, persistState, migrateToNewStructure } from './storage.js';
 
 let lists = [];
 let currentListId = null;
@@ -139,79 +139,13 @@ async function saveState() {
 const stateInitialization = loadState().then(async (state) => {
   lists =
     state.lists?.map((list) => {
-      const isStash = list.id === STASH_LIST_ID || list.isStash === true;
+      // 使用遷移函數將清單遷移到新結構（items 陣列）
+      const migratedList = migrateToNewStructure(list);
       
-      // 暫存清單：將舊的 tabs 遷移到 ungroupedTabs
-      if (isStash) {
-        // 如果暫存清單還有舊的 tabs 結構，遷移到 ungroupedTabs
-        if (list.tabs && (!list.ungroupedTabs || list.ungroupedTabs.length === 0)) {
-          // 使用解構排除 tabs 屬性，避免保留舊數據
-          const { tabs, ...listWithoutTabs } = list;
-          return {
-            ...listWithoutTabs,
-            sharedInfo: list.sharedInfo || null,
-            isStash: true,
-            groups: [], // 暫存清單不使用 groups
-            ungroupedTabs: (list.tabs || []).map((tab) => ({
-              ...tab,
-              note: tab.note || '',
-              pinned: Boolean(tab.pinned)
-            }))
-          };
-        }
-        // 已經是新結構，確保格式正確，並明確刪除可能存在的 tabs 屬性
-        const { tabs, ...listWithoutTabs } = list;
-        return {
-          ...listWithoutTabs,
-          sharedInfo: list.sharedInfo || null,
-          isStash: true,
-          groups: [], // 暫存清單不使用 groups
-          ungroupedTabs: (list.ungroupedTabs || []).map((tab) => ({
-            ...tab,
-            note: tab.note || '',
-            pinned: Boolean(tab.pinned)
-          }))
-        };
-      }
-      
-      // 一般清單：Migrate old format (tabs array) to new format (groups array)
-      if (list.tabs && !list.groups) {
-        return {
-          ...list,
-          sharedInfo: list.sharedInfo || null,
-          groups: [{
-            id: generateListId(),
-            chromeGroupId: null,
-            name: '未分組',
-            color: 'grey',
-            tabs: (list.tabs || []).map((tab) => ({
-              ...tab,
-              note: tab.note || '',
-              pinned: Boolean(tab.pinned)
-            })),
-            pinned: false
-          }],
-          ungroupedTabs: []
-        };
-      }
-      // New format with groups
+      // 確保 sharedInfo 存在
       return {
-        ...list,
-        sharedInfo: list.sharedInfo || null,
-        groups: (list.groups || []).map((group) => ({
-          ...group,
-          pinned: Boolean(group.pinned),
-          tabs: (group.tabs || []).map((tab) => ({
-            ...tab,
-            note: tab.note || '',
-            pinned: Boolean(tab.pinned)
-          }))
-        })),
-        ungroupedTabs: (list.ungroupedTabs || []).map((tab) => ({
-          ...tab,
-          note: tab.note || '',
-          pinned: Boolean(tab.pinned)
-        }))
+        ...migratedList,
+        sharedInfo: list.sharedInfo || null
       };
     }) ?? [];
   currentListId = state.currentListId;
@@ -546,6 +480,21 @@ function findTabInList(list, url, groupId = null, tabIndex = null) {
 }
 
 function findGroupInList(list, groupId) {
+  // 優先使用最新結構（items）
+  if (list.items && Array.isArray(list.items)) {
+    const item = list.items.find(item => item.type === 'group' && item.id === groupId);
+    if (item) {
+      // 轉換為 TabGroup 格式以保持向後兼容
+      return {
+        id: item.id,
+        name: item.name || '未命名群組',
+        color: item.color || 'grey',
+        tabs: item.tabs || [],
+        pinned: item.pinned || false,
+      };
+    }
+  }
+  // 向後兼容：使用舊結構
   return list.groups?.find((g) => g.id === groupId) || null;
 }
 
@@ -553,6 +502,52 @@ function findGroupInList(list, groupId) {
 function getTabByLocation(list, location) {
   if (!list || !location) return null;
   
+  // 優先使用最新結構（items）
+  if (list.items && Array.isArray(list.items)) {
+    let currentVisualIndex = 0;
+    
+    for (const item of list.items) {
+      if (item.type === 'group') {
+        // 群組：檢查是否在目標群組內
+        if (location.locationType === 'group' && item.id === location.groupId) {
+          if (location.tabIndex >= 0 && location.tabIndex < item.tabs.length) {
+            return {
+              group: {
+                id: item.id,
+                name: item.name || '未命名群組',
+                color: item.color || 'grey',
+                tabs: item.tabs || [],
+                pinned: item.pinned || false,
+              },
+              tabIndex: location.tabIndex,
+              tab: item.tabs[location.tabIndex],
+              isUngrouped: false
+            };
+          }
+        }
+        currentVisualIndex++; // 群組佔用一個視覺位置
+      } else if (item.type === 'ungroup') {
+        // 未分組分頁：檢查是否匹配
+        if (location.locationType === 'ungrouped' && item.tabs.length > 0) {
+          const tab = item.tabs[0];
+          // 通過視覺索引匹配（因為 ungroup item 只有一個 tab）
+          if (currentVisualIndex === location.tabIndex) {
+            return {
+              group: null,
+              tabIndex: location.tabIndex,
+              tab: tab,
+              isUngrouped: true
+            };
+          }
+          currentVisualIndex++;
+        }
+      }
+    }
+    
+    return null;
+  }
+  
+  // 向後兼容：使用舊結構
   if (location.locationType === 'ungrouped') {
     // 從 ungroupedTabs 獲取
     if (!list.ungroupedTabs || location.tabIndex < 0 || location.tabIndex >= list.ungroupedTabs.length) {
@@ -598,6 +593,42 @@ function getTabByLocation(list, location) {
 function removeTabByLocation(list, location) {
   if (!list || !location) return false;
   
+  // 優先使用最新結構（items）
+  if (list.items && Array.isArray(list.items)) {
+    let currentVisualIndex = 0;
+    
+    for (let i = 0; i < list.items.length; i++) {
+      const item = list.items[i];
+      
+      if (item.type === 'group') {
+        // 群組：檢查是否在目標群組內
+        if (location.locationType === 'group' && item.id === location.groupId) {
+          if (location.tabIndex >= 0 && location.tabIndex < item.tabs.length) {
+            // 從群組中移除該 tab
+            item.tabs.splice(location.tabIndex, 1);
+            // 如果群組變空，可以選擇移除群組 item（目前保留空群組）
+            return true;
+          }
+        }
+        currentVisualIndex++; // 群組佔用一個視覺位置
+      } else if (item.type === 'ungroup') {
+        // 未分組分頁：檢查是否匹配
+        if (location.locationType === 'ungrouped' && item.tabs.length > 0) {
+          // 通過視覺索引匹配（因為 ungroup item 只有一個 tab）
+          if (currentVisualIndex === location.tabIndex) {
+            // 移除整個 ungroup item
+            list.items.splice(i, 1);
+            return true;
+          }
+          currentVisualIndex++;
+        }
+      }
+    }
+    
+    return false;
+  }
+  
+  // 向後兼容：使用舊結構
   if (location.locationType === 'ungrouped') {
     // 從 ungroupedTabs 移除
     if (!list.ungroupedTabs || location.tabIndex < 0 || location.tabIndex >= list.ungroupedTabs.length) {
@@ -612,8 +643,8 @@ function removeTabByLocation(list, location) {
     // 優先使用 groupIndex（如果提供）
     if (location.groupIndex !== null && location.groupIndex !== undefined) {
       if (!list.groups || location.groupIndex < 0 || location.groupIndex >= list.groups.length) {
-      return false;
-    }
+        return false;
+      }
       group = list.groups[location.groupIndex];
     } else if (location.groupId) {
       // 如果沒有 groupIndex，使用 groupId 查找
@@ -843,19 +874,29 @@ function sortEntireList(list) {
 }
 
 /**
- * 檢查清單是否為空（所有群組和 ungroupedTabs 都為空）
+ * 檢查清單是否為空（所有 items、groups 和 ungroupedTabs 都為空）
  * @param {Object} list - 清單物件
  * @returns {boolean} - true 表示清單為空
  */
 function isListEmpty(list) {
   if (!list) return true;
   
-  // 檢查新結構：ungroupedTabs
+  // 優先檢查最新結構（items）
+  if (list.items && Array.isArray(list.items)) {
+    for (const item of list.items) {
+      if (item.tabs && Array.isArray(item.tabs) && item.tabs.length > 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+  
+  // 檢查舊結構：ungroupedTabs
   if (list.ungroupedTabs && Array.isArray(list.ungroupedTabs) && list.ungroupedTabs.length > 0) {
     return false;
   }
   
-  // 檢查新結構：所有群組中的分頁
+  // 檢查舊結構：所有群組中的分頁
   if (list.groups && Array.isArray(list.groups)) {
     for (const group of list.groups) {
       if (group.tabs && Array.isArray(group.tabs) && group.tabs.length > 0) {
@@ -864,7 +905,7 @@ function isListEmpty(list) {
     }
   }
   
-  // 向後相容：檢查舊結構 list.tabs（以防有未遷移的資料）
+  // 向後相容：檢查更舊結構 list.tabs（以防有未遷移的資料）
   if (list.tabs && Array.isArray(list.tabs) && list.tabs.length > 0) {
     return false;
   }
@@ -914,15 +955,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // 按照分頁在視窗中的順序排序（確保順序正確）
         const sortedTabs = [...tabs].sort((a, b) => (a.index || 0) - (b.index || 0));
 
-        // Organize tabs into groups (保持順序)
-        const groupsMap = new Map();
-        const ungroupedTabs = [];
+        // 按照視覺順序遍歷分頁，建立 items 陣列（最新結構）
+        const items = [];
         
-        // 記錄每個群組第一次出現的位置（用於設置 _insertAfterUngroupedIndex）
-        const groupFirstAppearance = new Map();
-        let ungroupedCount = 0;
-
-        // 按照視覺順序遍歷分頁，建立正確的順序
         sortedTabs.forEach((tab) => {
           const tabData = {
             id: tab.id,
@@ -935,37 +970,39 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
           if (tab.groupId !== chrome.tabs.TAB_GROUP_ID_NONE && groupMap.has(tab.groupId)) {
             const groupId = tab.groupId.toString();
-            if (!groupsMap.has(groupId)) {
-              const groupInfo = groupMap.get(tab.groupId);
-              groupsMap.set(groupId, {
+            const groupInfo = groupMap.get(tab.groupId);
+            
+            // 檢查是否已經創建了這個群組的 item
+            let groupItem = items.find(item => 
+              item.type === 'group' && item.chromeGroupId === groupId
+            );
+            
+            if (!groupItem) {
+              // 創建新的群組 item
+              groupItem = {
+                type: 'group',
                 id: generateListId(),
                 chromeGroupId: groupId,
                 name: groupInfo.name,
                 color: groupInfo.color,
-                tabs: [],
                 pinned: false,
-                _insertAfterUngroupedIndex: undefined // 稍後會設置
-              });
-              // 記錄群組第一次出現時，前面有多少個未分組分頁
-              groupFirstAppearance.set(groupId, ungroupedCount);
+                tabs: []
+              };
+              items.push(groupItem);
             }
-            groupsMap.get(groupId).tabs.push(tabData);
+            
+            groupItem.tabs.push(tabData);
           } else {
-            ungroupedTabs.push(tabData);
-            ungroupedCount++;
+            // 未分組分頁：創建 ungroup item
+            items.push({
+              type: 'ungroup',
+              id: generateListId(),
+              pinned: Boolean(tab.pinned),
+              tabs: [tabData]
+            });
           }
-        });
-
-        // Convert groups map to array and set _insertAfterUngroupedIndex
-        const groups = Array.from(groupsMap.values()).map(group => {
-          const chromeGroupId = group.chromeGroupId;
-          if (groupFirstAppearance.has(chromeGroupId)) {
-            group._insertAfterUngroupedIndex = groupFirstAppearance.get(chromeGroupId);
-          }
-          return group;
         });
         
-        // Store ungrouped tabs separately (not in a group)
         const newList = {
           id: generateListId(),
           name: `新清單 ${new Date().toLocaleString('zh-TW', {
@@ -976,8 +1013,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           })}`,
           createdAt: Date.now(),
           sharedInfo: null,
-          groups: groups,
-          ungroupedTabs: ungroupedTabs
+          items: items
         };
 
         lists.unshift(newList);
@@ -1012,22 +1048,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const isStashList = targetList.id === STASH_LIST_ID || targetList.isStash === true;
 
-      // 使用統一的 removeTabByLocation 函數
+      // 使用統一的 removeTabByLocation 函數（已支援新舊結構）
       const removed = removeTabByLocation(targetList, location);
       if (!removed) {
         sendResponse({ status: 'error', message: 'Tab not found' });
         return;
       }
 
-      // 如果刪除的是未分組分頁，需要更新群組索引
-      if (location.locationType === 'ungrouped' && targetList.groups) {
-          targetList.groups.forEach(group => {
-            if (typeof group._insertAfterUngroupedIndex === 'number' && 
-              group._insertAfterUngroupedIndex > location.tabIndex) {
-              group._insertAfterUngroupedIndex--;
-            }
-          });
-        }
+      // 注意：使用新結構（items）時，不需要更新 _insertAfterUngroupedIndex
+      // 因為 items 陣列的順序即為視覺順序
 
       saveState()
         .then(async () => {
@@ -1349,6 +1378,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     ensureState().then(async () => {
       const {
         listId,
+        items: reorderedItems,
         tabs: reorderedTabs,
         groups: reorderedGroups,
         ungroupedTabs: reorderedUngroupedTabs,
@@ -1362,8 +1392,34 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const isStashList = listId === STASH_LIST_ID || list.isStash === true;
 
-      if (isStashList) {
-        // 暫存清單使用 ungroupedTabs 結構（與其他清單一致）
+      // 優先使用新結構（items）
+      if (Array.isArray(reorderedItems)) {
+        list.items = reorderedItems.map((item) => {
+          if (item.type === 'group') {
+            return {
+              ...item,
+              pinned: Boolean(item.pinned),
+              tabs: (item.tabs || []).map((tab) => ({
+                ...tab,
+                note: tab.note || '',
+                pinned: Boolean(tab.pinned),
+              }))
+            };
+          } else if (item.type === 'ungroup') {
+            return {
+              ...item,
+              pinned: Boolean(item.pinned),
+              tabs: (item.tabs || []).map((tab) => ({
+                ...tab,
+                note: tab.note || '',
+                pinned: Boolean(tab.pinned),
+              }))
+            };
+          }
+          return item;
+        });
+      } else if (isStashList) {
+        // 暫存清單：向後兼容舊結構
         if (Array.isArray(reorderedUngroupedTabs)) {
           list.ungroupedTabs = reorderedUngroupedTabs.map((tab) => ({
             ...tab,
@@ -1371,35 +1427,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             pinned: Boolean(tab.pinned),
           }));
         } else if (Array.isArray(reorderedTabs)) {
-          // 向後相容：如果前端仍傳送 reorderedTabs，遷移到 ungroupedTabs
           list.ungroupedTabs = reorderedTabs.map((tab) => ({
             ...tab,
             note: tab.note || '',
             pinned: Boolean(tab.pinned),
           }));
         }
-        // 確保 groups 為空陣列
         list.groups = [];
       } else {
-        // 一般清單使用 groups + ungroupedTabs 結構
-      if (Array.isArray(reorderedGroups)) {
-        list.groups = reorderedGroups.map((group) => ({
-          ...group,
-          pinned: Boolean(group.pinned),
-          tabs: (group.tabs || []).map((tab) => ({
-            ...tab,
-            note: tab.note || '',
+        // 一般清單：向後兼容舊結構
+        if (Array.isArray(reorderedGroups)) {
+          list.groups = reorderedGroups.map((group) => ({
+            ...group,
+            pinned: Boolean(group.pinned),
+            tabs: (group.tabs || []).map((tab) => ({
+              ...tab,
+              note: tab.note || '',
               pinned: Boolean(tab.pinned),
             })),
-        }));
-      }
+          }));
+        }
 
-      if (Array.isArray(reorderedUngroupedTabs)) {
-        list.ungroupedTabs = reorderedUngroupedTabs.map((tab) => ({
-          ...tab,
-          note: tab.note || '',
+        if (Array.isArray(reorderedUngroupedTabs)) {
+          list.ungroupedTabs = reorderedUngroupedTabs.map((tab) => ({
+            ...tab,
+            note: tab.note || '',
             pinned: Boolean(tab.pinned),
-        }));
+          }));
         }
       }
 
@@ -1440,20 +1494,48 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         note: tab.note || ''
       };
 
-      // Find target group or add to ungrouped tabs
-      if (groupId) {
-        const targetGroup = findGroupInList(list, groupId);
-        if (!targetGroup) {
-          sendResponse({ status: 'error', message: 'Group not found' });
-          return;
+      // 確保 list.items 存在
+      if (!list.items) {
+        list.items = [];
+      }
+
+      // 優先使用最新結構（items）
+      if (list.items && Array.isArray(list.items)) {
+        if (groupId) {
+          // 添加到群組
+          const groupItemIndex = list.items.findIndex(item => item.type === 'group' && item.id === groupId);
+          if (groupItemIndex === -1) {
+            sendResponse({ status: 'error', message: 'Group not found' });
+            return;
+          }
+          const groupItem = list.items[groupItemIndex];
+          groupItem.tabs.push(newTab);
+        } else {
+          // 添加到未分組分頁（創建新的 ungroup item）
+          const ungroupItem = {
+            type: 'ungroup',
+            id: generateListId(),
+            pinned: Boolean(newTab.pinned),
+            tabs: [newTab]
+          };
+          list.items.push(ungroupItem);
         }
-        targetGroup.tabs.push(newTab);
       } else {
-        // Add to ungrouped tabs
-        if (!list.ungroupedTabs) {
-          list.ungroupedTabs = [];
+        // 向後兼容：使用舊結構
+        if (groupId) {
+          const targetGroup = findGroupInList(list, groupId);
+          if (!targetGroup) {
+            sendResponse({ status: 'error', message: 'Group not found' });
+            return;
+          }
+          targetGroup.tabs.push(newTab);
+        } else {
+          // Add to ungrouped tabs
+          if (!list.ungroupedTabs) {
+            list.ungroupedTabs = [];
+          }
+          list.ungroupedTabs.push(newTab);
         }
-        list.ungroupedTabs.push(newTab);
       }
 
       saveState()
@@ -1553,13 +1635,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
 
-      const group = findGroupInList(list, groupId);
-      if (!group) {
-        sendResponse({ status: 'error', message: 'Group not found' });
-        return;
+      // 優先使用最新結構（items）
+      if (list.items && Array.isArray(list.items)) {
+        const groupItem = list.items.find(item => item.type === 'group' && item.id === groupId);
+        if (!groupItem) {
+          sendResponse({ status: 'error', message: 'Group not found' });
+          return;
+        }
+        groupItem.pinned = !groupItem.pinned;
+      } else {
+        // 向後兼容：使用舊結構
+        const group = findGroupInList(list, groupId);
+        if (!group) {
+          sendResponse({ status: 'error', message: 'Group not found' });
+          return;
+        }
+        group.pinned = !group.pinned;
       }
-
-      group.pinned = !group.pinned;
 
       saveState()
         .then(() =>
@@ -1587,13 +1679,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
 
-      const groupIndex = list.groups?.findIndex((g) => g.id === groupId) ?? -1;
-      if (groupIndex === -1) {
-        sendResponse({ status: 'error', message: 'Group not found' });
-        return;
+      // 優先使用最新結構（items）
+      if (list.items && Array.isArray(list.items)) {
+        const itemIndex = list.items.findIndex(item => item.type === 'group' && item.id === groupId);
+        if (itemIndex === -1) {
+          sendResponse({ status: 'error', message: 'Group not found' });
+          return;
+        }
+        list.items.splice(itemIndex, 1);
+      } else {
+        // 向後兼容：使用舊結構
+        const groupIndex = list.groups?.findIndex((g) => g.id === groupId) ?? -1;
+        if (groupIndex === -1) {
+          sendResponse({ status: 'error', message: 'Group not found' });
+          return;
+        }
+        list.groups.splice(groupIndex, 1);
       }
-
-      list.groups.splice(groupIndex, 1);
 
       saveState()
         .then(() =>
@@ -1621,13 +1723,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
 
-      const group = findGroupInList(list, groupId);
-      if (!group) {
-        sendResponse({ status: 'error', message: 'Group not found' });
-        return;
+      // 優先使用最新結構（items）
+      if (list.items && Array.isArray(list.items)) {
+        const groupItem = list.items.find(item => item.type === 'group' && item.id === groupId);
+        if (!groupItem) {
+          sendResponse({ status: 'error', message: 'Group not found' });
+          return;
+        }
+        groupItem.name = newName.trim() || groupItem.name;
+      } else {
+        // 向後兼容：使用舊結構
+        const group = findGroupInList(list, groupId);
+        if (!group) {
+          sendResponse({ status: 'error', message: 'Group not found' });
+          return;
+        }
+        group.name = newName.trim() || group.name;
       }
-
-      group.name = newName.trim() || group.name;
 
       saveState()
         .then(() =>
@@ -1655,13 +1767,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
 
-      const group = findGroupInList(list, groupId);
-      if (!group) {
-        sendResponse({ status: 'error', message: 'Group not found' });
-        return;
+      // 優先使用最新結構（items）
+      if (list.items && Array.isArray(list.items)) {
+        const groupItem = list.items.find(item => item.type === 'group' && item.id === groupId);
+        if (!groupItem) {
+          sendResponse({ status: 'error', message: 'Group not found' });
+          return;
+        }
+        groupItem.color = color || groupItem.color;
+      } else {
+        // 向後兼容：使用舊結構
+        const group = findGroupInList(list, groupId);
+        if (!group) {
+          sendResponse({ status: 'error', message: 'Group not found' });
+          return;
+        }
+        group.color = color || group.color;
       }
-
-      group.color = color || group.color;
 
       saveState()
         .then(() =>
@@ -1689,41 +1811,82 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
 
-      // 確保 groups 和 ungroupedTabs 陣列存在
-      if (!list.groups) {
-        list.groups = [];
-      }
-      if (!list.ungroupedTabs) {
-        list.ungroupedTabs = [];
+      // 確保 list.items 存在
+      if (!list.items) {
+        list.items = [];
       }
 
-      // 創建新群組
-      const newGroup = {
-        id: generateListId(),
-        chromeGroupId: null,
-        name: name || '未命名',
-        color: color || 'grey',
-        tabs: [],
-        pinned: false,
-        _insertAfterUngroupedIndex: 0  // 設置為 0，讓群組顯示在最上方（第一個未分組分頁之前）
-      };
+      // 優先使用最新結構（items）
+      if (list.items && Array.isArray(list.items)) {
+        // 創建新的群組 item
+        const newGroupItem = {
+          type: 'group',
+          id: generateListId(),
+          name: name || '未命名',
+          color: color || 'grey',
+          pinned: false,
+          tabs: []
+        };
 
-      // 將新群組放在最上方（陣列最前面）
-      list.groups.unshift(newGroup);
+        // 將新群組放在最前面（陣列最前面）
+        list.items.unshift(newGroupItem);
 
-      saveState()
-        .then(() =>
-          sendResponse({
-            status: 'ok',
-            list,
-            allLists: lists,
-            group: newGroup
-          })
-        )
-        .catch((error) => {
-          console.error('Failed to create group:', error);
-          sendResponse({ status: 'error', message: '無法建立群組' });
-        });
+        saveState()
+          .then(() =>
+            sendResponse({
+              status: 'ok',
+              list,
+              allLists: lists,
+              group: {
+                id: newGroupItem.id,
+                name: newGroupItem.name,
+                color: newGroupItem.color,
+                tabs: [],
+                pinned: false
+              }
+            })
+          )
+          .catch((error) => {
+            console.error('Failed to create group:', error);
+            sendResponse({ status: 'error', message: '無法建立群組' });
+          });
+      } else {
+        // 向後兼容：使用舊結構
+        if (!list.groups) {
+          list.groups = [];
+        }
+        if (!list.ungroupedTabs) {
+          list.ungroupedTabs = [];
+        }
+
+        // 創建新群組
+        const newGroup = {
+          id: generateListId(),
+          chromeGroupId: null,
+          name: name || '未命名',
+          color: color || 'grey',
+          tabs: [],
+          pinned: false,
+          _insertAfterUngroupedIndex: 0  // 設置為 0，讓群組顯示在最上方（第一個未分組分頁之前）
+        };
+
+        // 將新群組放在最上方（陣列最前面）
+        list.groups.unshift(newGroup);
+
+        saveState()
+          .then(() =>
+            sendResponse({
+              status: 'ok',
+              list,
+              allLists: lists,
+              group: newGroup
+            })
+          )
+          .catch((error) => {
+            console.error('Failed to create group:', error);
+            sendResponse({ status: 'error', message: '無法建立群組' });
+          });
+      }
     });
     return true;
   }

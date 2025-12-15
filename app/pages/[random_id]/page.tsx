@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { SharedList, TabGroup, WebsiteItem } from '@/types';
+import { SharedList, TabGroup, WebsiteItem, ListItem } from '@/types';
 import styles from './page.module.css';
 
 export default function ListViewPage() {
@@ -199,7 +199,21 @@ export default function ListViewPage() {
   const getAllUrls = useCallback((list: SharedList): string[] => {
     const urls: string[] = [];
     
-    // 優先使用新結構
+    // 優先使用最新結構（items）
+    if (list.items && Array.isArray(list.items)) {
+      list.items.forEach((item) => {
+        if (item.tabs && Array.isArray(item.tabs)) {
+          item.tabs.forEach((tab) => {
+            if (tab.url && tab.url.trim()) {
+              urls.push(tab.url);
+            }
+          });
+        }
+      });
+      return urls;
+    }
+    
+    // 使用舊結構（groups + ungroupedTabs）
     if (list.groups && Array.isArray(list.groups)) {
       list.groups.forEach((group) => {
         if (group.tabs && Array.isArray(group.tabs)) {
@@ -220,7 +234,7 @@ export default function ListViewPage() {
       });
     }
     
-    // 向後相容：如果沒有新結構，使用舊結構
+    // 向後相容：如果沒有新結構，使用更舊結構
     if (urls.length === 0 && list.websiteList && Array.isArray(list.websiteList)) {
       list.websiteList.forEach((item) => {
         if (item.url && item.url.trim()) {
@@ -234,7 +248,18 @@ export default function ListViewPage() {
 
   // 計算總分頁數（支援新舊結構）
   const getTotalTabCount = useCallback((list: SharedList): number => {
-    // 優先使用新結構
+    // 優先使用最新結構（items）
+    if (list.items && Array.isArray(list.items)) {
+      let count = 0;
+      list.items.forEach((item) => {
+        if (item.tabs && Array.isArray(item.tabs)) {
+          count += item.tabs.length;
+        }
+      });
+      return count;
+    }
+    
+    // 使用舊結構（groups + ungroupedTabs）
     if ((list.groups && Array.isArray(list.groups)) || 
         (list.ungroupedTabs && Array.isArray(list.ungroupedTabs))) {
       let count = 0;
@@ -251,7 +276,7 @@ export default function ListViewPage() {
       return count;
     }
     
-    // 向後相容：使用舊結構
+    // 向後相容：使用更舊結構
     if (list.websiteList && Array.isArray(list.websiteList)) {
       return list.websiteList.length;
     }
@@ -259,11 +284,39 @@ export default function ListViewPage() {
     return 0;
   }, []);
 
-  // 構建視覺順序（根據 _insertAfterUngroupedIndex，與 Extension 端邏輯一致）
+  // 構建視覺順序（直接從 items 構建，items 陣列的順序即為視覺順序）
   const buildVisualOrder = useCallback((list: SharedList): Array<{ type: 'ungrouped' | 'group'; data: WebsiteItem[] | TabGroup }> => {
     const result: Array<{ type: 'ungrouped' | 'group'; data: WebsiteItem[] | TabGroup }> = [];
     
-    // 優先使用新結構
+    // 優先使用最新結構（items）
+    if (list.items && Array.isArray(list.items)) {
+      list.items.forEach((item) => {
+        if (item.type === 'group') {
+          // 群組：轉換為 TabGroup 格式
+          result.push({
+            type: 'group',
+            data: {
+              id: item.id,
+              name: item.name || '未命名群組',
+              color: item.color || 'grey',
+              tabs: item.tabs || [],
+              pinned: item.pinned || false,
+            } as TabGroup
+          });
+        } else if (item.type === 'ungroup') {
+          // 未分組分頁：每個 tab 作為一個單獨的項目
+          item.tabs.forEach((tab) => {
+            result.push({
+              type: 'ungrouped',
+              data: [tab]
+            });
+          });
+        }
+      });
+      return result;
+    }
+    
+    // 使用舊結構（groups + ungroupedTabs）- 向後兼容
     if ((list.groups && Array.isArray(list.groups)) || 
         (list.ungroupedTabs && Array.isArray(list.ungroupedTabs))) {
       const ungroupedTabs = list.ungroupedTabs || [];
@@ -332,7 +385,7 @@ export default function ListViewPage() {
       return result;
     }
     
-    // 向後相容：使用舊結構
+    // 向後相容：使用更舊結構
     if (list.websiteList && Array.isArray(list.websiteList)) {
       return list.websiteList.map((item) => ({ type: 'ungrouped' as const, data: [item] }));
     }
