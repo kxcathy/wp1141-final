@@ -743,26 +743,46 @@ function collectAllTabsFromList(list) {
   
   if (!list) return urlSet;
   
-  // 遍歷所有群組中的分頁
-  if (list.groups && Array.isArray(list.groups)) {
-    list.groups.forEach((group) => {
-      if (group.tabs && Array.isArray(group.tabs)) {
-        group.tabs.forEach((tab) => {
+  // 優先使用新的 items 結構
+  if (list.items && Array.isArray(list.items)) {
+    list.items.forEach((item) => {
+      if (item.type === 'group' && item.tabs && Array.isArray(item.tabs)) {
+        item.tabs.forEach((tab) => {
           if (tab.url) {
             urlSet.add(normalizeUrl(tab.url));
           }
         });
+      } else if (item.type === 'ungroup' && item.tabs && Array.isArray(item.tabs) && item.tabs.length > 0) {
+        // ungroup 類型只有一個 tab
+        const tab = item.tabs[0];
+        if (tab.url) {
+          urlSet.add(normalizeUrl(tab.url));
+        }
       }
     });
-  }
-  
-  // 遍歷未分組的分頁
-  if (list.ungroupedTabs && Array.isArray(list.ungroupedTabs)) {
-    list.ungroupedTabs.forEach((tab) => {
-      if (tab.url) {
-        urlSet.add(normalizeUrl(tab.url));
-      }
-    });
+  } else {
+    // 向後兼容：使用舊結構
+    // 遍歷所有群組中的分頁
+    if (list.groups && Array.isArray(list.groups)) {
+      list.groups.forEach((group) => {
+        if (group.tabs && Array.isArray(group.tabs)) {
+          group.tabs.forEach((tab) => {
+            if (tab.url) {
+              urlSet.add(normalizeUrl(tab.url));
+            }
+          });
+        }
+      });
+    }
+    
+    // 遍歷未分組的分頁
+    if (list.ungroupedTabs && Array.isArray(list.ungroupedTabs)) {
+      list.ungroupedTabs.forEach((tab) => {
+        if (tab.url) {
+          urlSet.add(normalizeUrl(tab.url));
+        }
+      });
+    }
   }
   
   return urlSet;
@@ -772,18 +792,29 @@ function collectAllTabsFromList(list) {
  * 根據名稱查找群組（不區分大小寫）
  * @param {Object} list - 清單物件
  * @param {string} groupName - 群組名稱
- * @returns {Object|null} - 找到的群組物件，或 null
+ * @returns {Object|null} - 找到的群組物件（ListItem 或舊結構），或 null
  */
 function findGroupByName(list, groupName) {
-  if (!list || !list.groups || !Array.isArray(list.groups)) {
-    return null;
-  }
-  
-  if (!groupName || typeof groupName !== 'string') {
+  if (!list || !groupName || typeof groupName !== 'string') {
     return null;
   }
   
   const normalizedName = groupName.trim().toLowerCase();
+  
+  // 優先使用新的 items 結構
+  if (list.items && Array.isArray(list.items)) {
+    const groupItem = list.items.find((item) => {
+      if (item.type !== 'group') return false;
+      const itemNameStr = (item.name || '').trim().toLowerCase();
+      return itemNameStr === normalizedName;
+    });
+    return groupItem || null;
+  }
+  
+  // 向後兼容：使用舊結構
+  if (!list.groups || !Array.isArray(list.groups)) {
+    return null;
+  }
   
   return list.groups.find((group) => {
     const groupNameStr = (group.name || '').trim().toLowerCase();
@@ -988,18 +1019,18 @@ function isListEmpty(list) {
  * @returns {Object} - 新群組物件
  */
 function createNewGroup(sourceGroup, filteredTabs) {
+  // 返回新的 ListItem 結構（group 類型）
   return {
+    type: 'group',
     id: generateListId(),
-    chromeGroupId: null,
     name: sourceGroup.name || '未命名群組',
     color: sourceGroup.color || 'grey',
+    pinned: Boolean(sourceGroup.pinned),
     tabs: filteredTabs.map((tab) => ({
       ...tab,
       note: tab.note || '',
       pinned: Boolean(tab.pinned)
-    })),
-    pinned: Boolean(sourceGroup.pinned),
-    _insertAfterUngroupedIndex: undefined // 新群組放在最後
+    }))
   };
 }
 
@@ -1240,6 +1271,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
         
         // 確保目標清單的結構存在
+        // 優先使用新的 items 結構
+        if (!targetList.items) {
+          targetList.items = [];
+        }
+        // 向後兼容：確保舊結構存在
         if (!targetList.groups) {
           targetList.groups = [];
         }
@@ -1256,72 +1292,214 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           // 建立目標清單的 URL 集合（用於去重）
           const existingUrls = collectAllTabsFromList(targetList);
           
-          // 處理來源清單的群組
-          if (sourceList.groups && Array.isArray(sourceList.groups)) {
-            sourceList.groups.forEach((sourceGroup) => {
-              if (!sourceGroup.tabs || sourceGroup.tabs.length === 0) {
-                return; // 跳過空群組
-              }
-              
-              // 檢查目標清單是否有同名群組
-              const existingGroup = findGroupByName(targetList, sourceGroup.name);
-              
-              if (existingGroup) {
-                // 找到同名群組，合併分頁到該群組
-                const addedCount = mergeTabsIntoGroup(existingGroup, sourceGroup.tabs, existingUrls);
-                totalMergedCount += addedCount;
-              } else {
-                // 沒找到同名群組，創建新群組
-                // 先過濾分頁（只保留不重複的）
-                const filteredTabs = [];
-                sourceGroup.tabs.forEach((tab) => {
-                  if (!tab.url) {
-                    // 沒有 URL 的分頁直接加入
-                    filteredTabs.push(tab);
-                    totalMergedCount++;
-                  } else {
-                    const normalizedUrl = normalizeUrl(tab.url);
-                    if (!existingUrls.has(normalizedUrl)) {
+          // 優先使用新的 items 結構
+          if (sourceList.items && Array.isArray(sourceList.items)) {
+            sourceList.items.forEach((sourceItem) => {
+              if (sourceItem.type === 'group') {
+                // 處理群組
+                if (!sourceItem.tabs || sourceItem.tabs.length === 0) {
+                  return; // 跳過空群組
+                }
+                
+                // 檢查目標清單是否有同名群組
+                const existingGroup = findGroupByName(targetList, sourceItem.name);
+                
+                if (existingGroup) {
+                  // 找到同名群組，合併分頁到該群組
+                  const addedCount = mergeTabsIntoGroup(existingGroup, sourceItem.tabs, existingUrls);
+                  totalMergedCount += addedCount;
+                } else {
+                  // 沒找到同名群組，創建新群組
+                  // 先過濾分頁（只保留不重複的）
+                  const filteredTabs = [];
+                  sourceItem.tabs.forEach((tab) => {
+                    if (!tab.url) {
+                      // 沒有 URL 的分頁直接加入
                       filteredTabs.push(tab);
-                      existingUrls.add(normalizedUrl);
                       totalMergedCount++;
+                    } else {
+                      const normalizedUrl = normalizeUrl(tab.url);
+                      if (!existingUrls.has(normalizedUrl)) {
+                        filteredTabs.push(tab);
+                        existingUrls.add(normalizedUrl);
+                        totalMergedCount++;
+                      }
+                    }
+                  });
+                  
+                  // 如果有不重複的分頁，創建新群組並添加到 items
+                  if (filteredTabs.length > 0) {
+                    const newGroup = createNewGroup(sourceItem, filteredTabs);
+                    if (targetList.items) {
+                      targetList.items.push(newGroup);
+                    }
+                    // 向後兼容：也添加到 groups
+                    if (targetList.groups) {
+                      targetList.groups.push(newGroup);
                     }
                   }
-                });
-                
-                // 如果有不重複的分頁，創建新群組
-                if (filteredTabs.length > 0) {
-                  const newGroup = createNewGroup(sourceGroup, filteredTabs);
-                  targetList.groups.push(newGroup);
                 }
-              }
-            });
-          }
-          
-          // 處理來源清單的 ungroupedTabs
-          if (sourceList.ungroupedTabs && Array.isArray(sourceList.ungroupedTabs)) {
-            sourceList.ungroupedTabs.forEach((tab) => {
-              if (!tab.url) {
-                // 沒有 URL 的分頁直接加入
-                targetList.ungroupedTabs.push({
-                  ...tab,
-                  note: tab.note || '',
-                  pinned: Boolean(tab.pinned)
-                });
-                totalMergedCount++;
-              } else {
-                const normalizedUrl = normalizeUrl(tab.url);
-                if (!existingUrls.has(normalizedUrl)) {
-                  targetList.ungroupedTabs.push({
-                    ...tab,
-                    note: tab.note || '',
-                    pinned: Boolean(tab.pinned)
-                  });
-                  existingUrls.add(normalizedUrl);
+              } else if (sourceItem.type === 'ungroup' && sourceItem.tabs && sourceItem.tabs.length > 0) {
+                // 處理未分組分頁
+                const tab = sourceItem.tabs[0];
+                if (!tab.url) {
+                  // 沒有 URL 的分頁直接加入
+                  const newUngroupItem = {
+                    type: 'ungroup',
+                    id: generateListId(),
+                    pinned: Boolean(tab.pinned),
+                    tabs: [{
+                      ...tab,
+                      note: tab.note || '',
+                      pinned: Boolean(tab.pinned)
+                    }]
+                  };
+                  if (targetList.items) {
+                    targetList.items.push(newUngroupItem);
+                  }
+                  // 向後兼容：也添加到 ungroupedTabs
+                  if (targetList.ungroupedTabs) {
+                    targetList.ungroupedTabs.push({
+                      ...tab,
+                      note: tab.note || '',
+                      pinned: Boolean(tab.pinned)
+                    });
+                  }
                   totalMergedCount++;
+                } else {
+                  const normalizedUrl = normalizeUrl(tab.url);
+                  if (!existingUrls.has(normalizedUrl)) {
+                    const newUngroupItem = {
+                      type: 'ungroup',
+                      id: generateListId(),
+                      pinned: Boolean(tab.pinned),
+                      tabs: [{
+                        ...tab,
+                        note: tab.note || '',
+                        pinned: Boolean(tab.pinned)
+                      }]
+                    };
+                    if (targetList.items) {
+                      targetList.items.push(newUngroupItem);
+                    }
+                    // 向後兼容：也添加到 ungroupedTabs
+                    if (targetList.ungroupedTabs) {
+                      targetList.ungroupedTabs.push({
+                        ...tab,
+                        note: tab.note || '',
+                        pinned: Boolean(tab.pinned)
+                      });
+                    }
+                    existingUrls.add(normalizedUrl);
+                    totalMergedCount++;
+                  }
                 }
               }
             });
+          } else {
+            // 向後兼容：使用舊結構
+            // 處理來源清單的群組
+            if (sourceList.groups && Array.isArray(sourceList.groups)) {
+              sourceList.groups.forEach((sourceGroup) => {
+                if (!sourceGroup.tabs || sourceGroup.tabs.length === 0) {
+                  return; // 跳過空群組
+                }
+                
+                // 檢查目標清單是否有同名群組
+                const existingGroup = findGroupByName(targetList, sourceGroup.name);
+                
+                if (existingGroup) {
+                  // 找到同名群組，合併分頁到該群組
+                  const addedCount = mergeTabsIntoGroup(existingGroup, sourceGroup.tabs, existingUrls);
+                  totalMergedCount += addedCount;
+                } else {
+                  // 沒找到同名群組，創建新群組
+                  // 先過濾分頁（只保留不重複的）
+                  const filteredTabs = [];
+                  sourceGroup.tabs.forEach((tab) => {
+                    if (!tab.url) {
+                      // 沒有 URL 的分頁直接加入
+                      filteredTabs.push(tab);
+                      totalMergedCount++;
+                    } else {
+                      const normalizedUrl = normalizeUrl(tab.url);
+                      if (!existingUrls.has(normalizedUrl)) {
+                        filteredTabs.push(tab);
+                        existingUrls.add(normalizedUrl);
+                        totalMergedCount++;
+                      }
+                    }
+                  });
+                  
+                  // 如果有不重複的分頁，創建新群組
+                  if (filteredTabs.length > 0) {
+                    const newGroup = createNewGroup(sourceGroup, filteredTabs);
+                    if (targetList.items) {
+                      targetList.items.push(newGroup);
+                    }
+                    if (targetList.groups) {
+                      targetList.groups.push(newGroup);
+                    }
+                  }
+                }
+              });
+            }
+            
+            // 處理來源清單的 ungroupedTabs
+            if (sourceList.ungroupedTabs && Array.isArray(sourceList.ungroupedTabs)) {
+              sourceList.ungroupedTabs.forEach((tab) => {
+                if (!tab.url) {
+                  // 沒有 URL 的分頁直接加入
+                  const newUngroupItem = {
+                    type: 'ungroup',
+                    id: generateListId(),
+                    pinned: Boolean(tab.pinned),
+                    tabs: [{
+                      ...tab,
+                      note: tab.note || '',
+                      pinned: Boolean(tab.pinned)
+                    }]
+                  };
+                  if (targetList.items) {
+                    targetList.items.push(newUngroupItem);
+                  }
+                  if (targetList.ungroupedTabs) {
+                    targetList.ungroupedTabs.push({
+                      ...tab,
+                      note: tab.note || '',
+                      pinned: Boolean(tab.pinned)
+                    });
+                  }
+                  totalMergedCount++;
+                } else {
+                  const normalizedUrl = normalizeUrl(tab.url);
+                  if (!existingUrls.has(normalizedUrl)) {
+                    const newUngroupItem = {
+                      type: 'ungroup',
+                      id: generateListId(),
+                      pinned: Boolean(tab.pinned),
+                      tabs: [{
+                        ...tab,
+                        note: tab.note || '',
+                        pinned: Boolean(tab.pinned)
+                      }]
+                    };
+                    if (targetList.items) {
+                      targetList.items.push(newUngroupItem);
+                    }
+                    if (targetList.ungroupedTabs) {
+                      targetList.ungroupedTabs.push({
+                        ...tab,
+                        note: tab.note || '',
+                        pinned: Boolean(tab.pinned)
+                      });
+                    }
+                    existingUrls.add(normalizedUrl);
+                    totalMergedCount++;
+                  }
+                }
+              });
+            }
           }
           
           // 排序目標清單
@@ -1331,6 +1509,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         } else if (mergeDirection === 'merge-to-source') {
           // 合併回來：將目標清單合併到來源清單
           // 確保來源清單的結構存在
+          // 優先使用新的 items 結構
+          if (!sourceList.items) {
+            sourceList.items = [];
+          }
+          // 向後兼容：確保舊結構存在
           if (!sourceList.groups) {
             sourceList.groups = [];
           }
@@ -1341,72 +1524,214 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           // 建立來源清單的 URL 集合（用於去重）
           const existingUrls = collectAllTabsFromList(sourceList);
           
-          // 處理目標清單的群組
-          if (targetList.groups && Array.isArray(targetList.groups)) {
-            targetList.groups.forEach((targetGroup) => {
-              if (!targetGroup.tabs || targetGroup.tabs.length === 0) {
-                return; // 跳過空群組
-              }
-              
-              // 檢查來源清單是否有同名群組
-              const existingGroup = findGroupByName(sourceList, targetGroup.name);
-              
-              if (existingGroup) {
-                // 找到同名群組，合併分頁到該群組
-                const addedCount = mergeTabsIntoGroup(existingGroup, targetGroup.tabs, existingUrls);
-                totalMergedCount += addedCount;
-              } else {
-                // 沒找到同名群組，創建新群組
-                // 先過濾分頁（只保留不重複的）
-                const filteredTabs = [];
-                targetGroup.tabs.forEach((tab) => {
-                  if (!tab.url) {
-                    // 沒有 URL 的分頁直接加入
-                    filteredTabs.push(tab);
-                    totalMergedCount++;
-                  } else {
-                    const normalizedUrl = normalizeUrl(tab.url);
-                    if (!existingUrls.has(normalizedUrl)) {
+          // 優先使用新的 items 結構
+          if (targetList.items && Array.isArray(targetList.items)) {
+            targetList.items.forEach((targetItem) => {
+              if (targetItem.type === 'group') {
+                // 處理群組
+                if (!targetItem.tabs || targetItem.tabs.length === 0) {
+                  return; // 跳過空群組
+                }
+                
+                // 檢查來源清單是否有同名群組
+                const existingGroup = findGroupByName(sourceList, targetItem.name);
+                
+                if (existingGroup) {
+                  // 找到同名群組，合併分頁到該群組
+                  const addedCount = mergeTabsIntoGroup(existingGroup, targetItem.tabs, existingUrls);
+                  totalMergedCount += addedCount;
+                } else {
+                  // 沒找到同名群組，創建新群組
+                  // 先過濾分頁（只保留不重複的）
+                  const filteredTabs = [];
+                  targetItem.tabs.forEach((tab) => {
+                    if (!tab.url) {
+                      // 沒有 URL 的分頁直接加入
                       filteredTabs.push(tab);
-                      existingUrls.add(normalizedUrl);
                       totalMergedCount++;
+                    } else {
+                      const normalizedUrl = normalizeUrl(tab.url);
+                      if (!existingUrls.has(normalizedUrl)) {
+                        filteredTabs.push(tab);
+                        existingUrls.add(normalizedUrl);
+                        totalMergedCount++;
+                      }
+                    }
+                  });
+                  
+                  // 如果有不重複的分頁，創建新群組並添加到 items
+                  if (filteredTabs.length > 0) {
+                    const newGroup = createNewGroup(targetItem, filteredTabs);
+                    if (sourceList.items) {
+                      sourceList.items.push(newGroup);
+                    }
+                    // 向後兼容：也添加到 groups
+                    if (sourceList.groups) {
+                      sourceList.groups.push(newGroup);
                     }
                   }
-                });
-                
-                // 如果有不重複的分頁，創建新群組
-                if (filteredTabs.length > 0) {
-                  const newGroup = createNewGroup(targetGroup, filteredTabs);
-                  sourceList.groups.push(newGroup);
                 }
-              }
-            });
-          }
-          
-          // 處理目標清單的 ungroupedTabs
-          if (targetList.ungroupedTabs && Array.isArray(targetList.ungroupedTabs)) {
-            targetList.ungroupedTabs.forEach((tab) => {
-              if (!tab.url) {
-                // 沒有 URL 的分頁直接加入
-                sourceList.ungroupedTabs.push({
-                  ...tab,
-                  note: tab.note || '',
-                  pinned: Boolean(tab.pinned)
-                });
-                totalMergedCount++;
-              } else {
-                const normalizedUrl = normalizeUrl(tab.url);
-                if (!existingUrls.has(normalizedUrl)) {
-                  sourceList.ungroupedTabs.push({
-                    ...tab,
-                    note: tab.note || '',
-                    pinned: Boolean(tab.pinned)
-                  });
-                  existingUrls.add(normalizedUrl);
+              } else if (targetItem.type === 'ungroup' && targetItem.tabs && targetItem.tabs.length > 0) {
+                // 處理未分組分頁
+                const tab = targetItem.tabs[0];
+                if (!tab.url) {
+                  // 沒有 URL 的分頁直接加入
+                  const newUngroupItem = {
+                    type: 'ungroup',
+                    id: generateListId(),
+                    pinned: Boolean(tab.pinned),
+                    tabs: [{
+                      ...tab,
+                      note: tab.note || '',
+                      pinned: Boolean(tab.pinned)
+                    }]
+                  };
+                  if (sourceList.items) {
+                    sourceList.items.push(newUngroupItem);
+                  }
+                  // 向後兼容：也添加到 ungroupedTabs
+                  if (sourceList.ungroupedTabs) {
+                    sourceList.ungroupedTabs.push({
+                      ...tab,
+                      note: tab.note || '',
+                      pinned: Boolean(tab.pinned)
+                    });
+                  }
                   totalMergedCount++;
+                } else {
+                  const normalizedUrl = normalizeUrl(tab.url);
+                  if (!existingUrls.has(normalizedUrl)) {
+                    const newUngroupItem = {
+                      type: 'ungroup',
+                      id: generateListId(),
+                      pinned: Boolean(tab.pinned),
+                      tabs: [{
+                        ...tab,
+                        note: tab.note || '',
+                        pinned: Boolean(tab.pinned)
+                      }]
+                    };
+                    if (sourceList.items) {
+                      sourceList.items.push(newUngroupItem);
+                    }
+                    // 向後兼容：也添加到 ungroupedTabs
+                    if (sourceList.ungroupedTabs) {
+                      sourceList.ungroupedTabs.push({
+                        ...tab,
+                        note: tab.note || '',
+                        pinned: Boolean(tab.pinned)
+                      });
+                    }
+                    existingUrls.add(normalizedUrl);
+                    totalMergedCount++;
+                  }
                 }
               }
             });
+          } else {
+            // 向後兼容：使用舊結構
+            // 處理目標清單的群組
+            if (targetList.groups && Array.isArray(targetList.groups)) {
+              targetList.groups.forEach((targetGroup) => {
+                if (!targetGroup.tabs || targetGroup.tabs.length === 0) {
+                  return; // 跳過空群組
+                }
+                
+                // 檢查來源清單是否有同名群組
+                const existingGroup = findGroupByName(sourceList, targetGroup.name);
+                
+                if (existingGroup) {
+                  // 找到同名群組，合併分頁到該群組
+                  const addedCount = mergeTabsIntoGroup(existingGroup, targetGroup.tabs, existingUrls);
+                  totalMergedCount += addedCount;
+                } else {
+                  // 沒找到同名群組，創建新群組
+                  // 先過濾分頁（只保留不重複的）
+                  const filteredTabs = [];
+                  targetGroup.tabs.forEach((tab) => {
+                    if (!tab.url) {
+                      // 沒有 URL 的分頁直接加入
+                      filteredTabs.push(tab);
+                      totalMergedCount++;
+                    } else {
+                      const normalizedUrl = normalizeUrl(tab.url);
+                      if (!existingUrls.has(normalizedUrl)) {
+                        filteredTabs.push(tab);
+                        existingUrls.add(normalizedUrl);
+                        totalMergedCount++;
+                      }
+                    }
+                  });
+                  
+                  // 如果有不重複的分頁，創建新群組
+                  if (filteredTabs.length > 0) {
+                    const newGroup = createNewGroup(targetGroup, filteredTabs);
+                    if (sourceList.items) {
+                      sourceList.items.push(newGroup);
+                    }
+                    if (sourceList.groups) {
+                      sourceList.groups.push(newGroup);
+                    }
+                  }
+                }
+              });
+            }
+            
+            // 處理目標清單的 ungroupedTabs
+            if (targetList.ungroupedTabs && Array.isArray(targetList.ungroupedTabs)) {
+              targetList.ungroupedTabs.forEach((tab) => {
+                if (!tab.url) {
+                  // 沒有 URL 的分頁直接加入
+                  const newUngroupItem = {
+                    type: 'ungroup',
+                    id: generateListId(),
+                    pinned: Boolean(tab.pinned),
+                    tabs: [{
+                      ...tab,
+                      note: tab.note || '',
+                      pinned: Boolean(tab.pinned)
+                    }]
+                  };
+                  if (sourceList.items) {
+                    sourceList.items.push(newUngroupItem);
+                  }
+                  if (sourceList.ungroupedTabs) {
+                    sourceList.ungroupedTabs.push({
+                      ...tab,
+                      note: tab.note || '',
+                      pinned: Boolean(tab.pinned)
+                    });
+                  }
+                  totalMergedCount++;
+                } else {
+                  const normalizedUrl = normalizeUrl(tab.url);
+                  if (!existingUrls.has(normalizedUrl)) {
+                    const newUngroupItem = {
+                      type: 'ungroup',
+                      id: generateListId(),
+                      pinned: Boolean(tab.pinned),
+                      tabs: [{
+                        ...tab,
+                        note: tab.note || '',
+                        pinned: Boolean(tab.pinned)
+                      }]
+                    };
+                    if (sourceList.items) {
+                      sourceList.items.push(newUngroupItem);
+                    }
+                    if (sourceList.ungroupedTabs) {
+                      sourceList.ungroupedTabs.push({
+                        ...tab,
+                        note: tab.note || '',
+                        pinned: Boolean(tab.pinned)
+                      });
+                    }
+                    existingUrls.add(normalizedUrl);
+                    totalMergedCount++;
+                  }
+                }
+              });
+            }
           }
           
           // 排序來源清單
@@ -2236,74 +2561,68 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         if (action === 'remove-from-target') {
           // 從目標清單移除重複項目
-          // 按 locationType 分組，然後從後往前移除
+          // 優先使用新的 items 結構，使用 itemId 和 tabUrl 進行匹配
           
-          // 收集 ungroupedTabs 的索引
-          const ungroupedIndices = [];
-          // 收集群組中的索引：Map<groupIndex, Set<tabIndex>>
-          const groupIndicesMap = new Map();
-          
-          duplicates.forEach(dup => {
-            const loc = dup.targetLocation;
-            if (loc.locationType === 'ungrouped') {
-              ungroupedIndices.push(loc.tabIndex);
-            } else if (loc.locationType === 'group' && loc.groupIndex !== null) {
-              const groupIndex = loc.groupIndex;
-              if (!groupIndicesMap.has(groupIndex)) {
-                groupIndicesMap.set(groupIndex, []);
-              }
-              groupIndicesMap.get(groupIndex).push(loc.tabIndex);
-            }
-          });
-          
-          // 從後往前移除 ungroupedTabs
-          if (targetList.ungroupedTabs && ungroupedIndices.length > 0) {
-            ungroupedIndices.sort((a, b) => b - a).forEach(index => {
-              if (index >= 0 && index < targetList.ungroupedTabs.length) {
-                targetList.ungroupedTabs.splice(index, 1);
-                removedCount++;
-              }
-            });
-          }
-          
-          // 從後往前移除各群組中的分頁
-          groupIndicesMap.forEach((tabIndices, groupIndex) => {
-            const group = targetList.groups?.[groupIndex];
-            if (group && group.tabs) {
-              tabIndices.sort((a, b) => b - a).forEach(tabIndex => {
-                if (tabIndex >= 0 && tabIndex < group.tabs.length) {
-                  group.tabs.splice(tabIndex, 1);
+          if (targetList.items && Array.isArray(targetList.items)) {
+            // 使用新的 items 結構
+            // 從後往前遍歷，避免索引變化問題
+            for (let i = targetList.items.length - 1; i >= 0; i--) {
+              const item = targetList.items[i];
+              
+              if (item.type === 'ungroup' && item.tabs.length > 0) {
+                // 未分組分頁：檢查是否在 duplicates 列表中
+                const tab = item.tabs[0];
+                const shouldRemove = duplicates.some(dup => {
+                  const loc = dup.targetLocation;
+                  if (loc.locationType !== 'ungrouped') return false;
+                  
+                  // 優先使用 itemId 匹配（最可靠）
+                  if (loc.itemId && item.id === loc.itemId) {
+                    return true;
+                  }
+                  // 其次使用 tabUrl 匹配
+                  if (tab.url && dup.tab.url === tab.url) {
+                    return true;
+                  }
+                  return false;
+                });
+                
+                if (shouldRemove) {
+                  targetList.items.splice(i, 1);
                   removedCount++;
                 }
-              });
-            }
-          });
-        } else if (action === 'remove-from-others') {
-          // 從其他清單移除重複項目
-          // 先收集每個清單要移除的位置資訊
-          const listLocationsToRemove = new Map(); // Map<listId, Array<location>>
-          
-          duplicates.forEach(dup => {
-            dup.otherLists.forEach(otherListInfo => {
-              const listId = otherListInfo.listId;
-              if (!listLocationsToRemove.has(listId)) {
-                listLocationsToRemove.set(listId, []);
+              } else if (item.type === 'group') {
+                // 群組內分頁：先收集需要移除的 tab URLs，然後從後往前移除
+                const tabsToRemove = new Set();
+                duplicates.forEach(dup => {
+                  const loc = dup.targetLocation;
+                  if (loc.locationType === 'group' && loc.groupId === item.id && dup.tab.url) {
+                    tabsToRemove.add(dup.tab.url);
+                  }
+                });
+                
+                // 從後往前移除匹配的 tab
+                if (tabsToRemove.size > 0) {
+                  for (let j = item.tabs.length - 1; j >= 0; j--) {
+                    if (tabsToRemove.has(item.tabs[j].url)) {
+                      item.tabs.splice(j, 1);
+                      removedCount++;
+                    }
+                  }
+                }
               }
-              listLocationsToRemove.get(listId).push(otherListInfo.location);
-            });
-          });
-          
-          // 對每個清單，按 locationType 分組，然後從後往前移除
-          listLocationsToRemove.forEach((locations, listId) => {
-            const otherList = lists.find((l) => l.id === listId);
-            if (!otherList) return;
+            }
+          } else {
+            // 向後兼容：使用舊結構
+            // 按 locationType 分組，然後從後往前移除
             
             // 收集 ungroupedTabs 的索引
             const ungroupedIndices = [];
             // 收集群組中的索引：Map<groupIndex, Set<tabIndex>>
             const groupIndicesMap = new Map();
             
-            locations.forEach(loc => {
+            duplicates.forEach(dup => {
+              const loc = dup.targetLocation;
               if (loc.locationType === 'ungrouped') {
                 ungroupedIndices.push(loc.tabIndex);
               } else if (loc.locationType === 'group' && loc.groupIndex !== null) {
@@ -2316,10 +2635,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             });
             
             // 從後往前移除 ungroupedTabs
-            if (otherList.ungroupedTabs && ungroupedIndices.length > 0) {
+            if (targetList.ungroupedTabs && ungroupedIndices.length > 0) {
               ungroupedIndices.sort((a, b) => b - a).forEach(index => {
-                if (index >= 0 && index < otherList.ungroupedTabs.length) {
-                  otherList.ungroupedTabs.splice(index, 1);
+                if (index >= 0 && index < targetList.ungroupedTabs.length) {
+                  targetList.ungroupedTabs.splice(index, 1);
                   removedCount++;
                 }
               });
@@ -2327,7 +2646,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             
             // 從後往前移除各群組中的分頁
             groupIndicesMap.forEach((tabIndices, groupIndex) => {
-              const group = otherList.groups?.[groupIndex];
+              const group = targetList.groups?.[groupIndex];
               if (group && group.tabs) {
                 tabIndices.sort((a, b) => b - a).forEach(tabIndex => {
                   if (tabIndex >= 0 && tabIndex < group.tabs.length) {
@@ -2337,8 +2656,127 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 });
               }
             });
+          }
+        } else if (action === 'remove-from-others') {
+          // 從其他清單移除重複項目
+          // 先收集每個清單要移除的位置資訊
+          const listLocationsToRemove = new Map(); // Map<listId, Array<{location, tab}>>
+          
+          duplicates.forEach(dup => {
+            dup.otherLists.forEach(otherListInfo => {
+              const listId = otherListInfo.listId;
+              if (!listLocationsToRemove.has(listId)) {
+                listLocationsToRemove.set(listId, []);
+              }
+              listLocationsToRemove.get(listId).push({
+                location: otherListInfo.location,
+                tab: otherListInfo.tab
+              });
+            });
+          });
+          
+          // 對每個清單，使用 itemId 和 tabUrl 進行匹配移除
+          listLocationsToRemove.forEach((locationTabs, listId) => {
+            const otherList = lists.find((l) => l.id === listId);
+            if (!otherList) return;
             
-            if (ungroupedIndices.length > 0 || groupIndicesMap.size > 0) {
+            let hasRemoved = false;
+            
+            if (otherList.items && Array.isArray(otherList.items)) {
+              // 使用新的 items 結構
+              // 從後往前遍歷，避免索引變化問題
+              for (let i = otherList.items.length - 1; i >= 0; i--) {
+                const item = otherList.items[i];
+                
+                if (item.type === 'ungroup' && item.tabs.length > 0) {
+                  // 未分組分頁：檢查是否在 locationTabs 列表中
+                  const tab = item.tabs[0];
+                  const shouldRemove = locationTabs.some(({ location: loc, tab: dupTab }) => {
+                    if (loc.locationType !== 'ungrouped') return false;
+                    
+                    // 優先使用 itemId 匹配（最可靠）
+                    if (loc.itemId && item.id === loc.itemId) {
+                      return true;
+                    }
+                    // 其次使用 tabUrl 匹配
+                    if (tab.url && dupTab.url === tab.url) {
+                      return true;
+                    }
+                    return false;
+                  });
+                  
+                  if (shouldRemove) {
+                    otherList.items.splice(i, 1);
+                    removedCount++;
+                    hasRemoved = true;
+                  }
+                } else if (item.type === 'group') {
+                  // 群組內分頁：先收集需要移除的 tab URLs，然後從後往前移除
+                  const tabsToRemove = new Set();
+                  locationTabs.forEach(({ location: loc, tab: dupTab }) => {
+                    if (loc.locationType === 'group' && loc.groupId === item.id && dupTab.url) {
+                      tabsToRemove.add(dupTab.url);
+                    }
+                  });
+                  
+                  // 從後往前移除匹配的 tab
+                  if (tabsToRemove.size > 0) {
+                    for (let j = item.tabs.length - 1; j >= 0; j--) {
+                      if (tabsToRemove.has(item.tabs[j].url)) {
+                        item.tabs.splice(j, 1);
+                        removedCount++;
+                        hasRemoved = true;
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              // 向後兼容：使用舊結構
+              // 收集 ungroupedTabs 的索引
+              const ungroupedIndices = [];
+              // 收集群組中的索引：Map<groupIndex, Set<tabIndex>>
+              const groupIndicesMap = new Map();
+              
+              locationTabs.forEach(({ location: loc }) => {
+                if (loc.locationType === 'ungrouped') {
+                  ungroupedIndices.push(loc.tabIndex);
+                } else if (loc.locationType === 'group' && loc.groupIndex !== null) {
+                  const groupIndex = loc.groupIndex;
+                  if (!groupIndicesMap.has(groupIndex)) {
+                    groupIndicesMap.set(groupIndex, []);
+                  }
+                  groupIndicesMap.get(groupIndex).push(loc.tabIndex);
+                }
+              });
+              
+              // 從後往前移除 ungroupedTabs
+              if (otherList.ungroupedTabs && ungroupedIndices.length > 0) {
+                ungroupedIndices.sort((a, b) => b - a).forEach(index => {
+                  if (index >= 0 && index < otherList.ungroupedTabs.length) {
+                    otherList.ungroupedTabs.splice(index, 1);
+                    removedCount++;
+                    hasRemoved = true;
+                  }
+                });
+              }
+              
+              // 從後往前移除各群組中的分頁
+              groupIndicesMap.forEach((tabIndices, groupIndex) => {
+                const group = otherList.groups?.[groupIndex];
+                if (group && group.tabs) {
+                  tabIndices.sort((a, b) => b - a).forEach(tabIndex => {
+                    if (tabIndex >= 0 && tabIndex < group.tabs.length) {
+                      group.tabs.splice(tabIndex, 1);
+                      removedCount++;
+                      hasRemoved = true;
+                    }
+                  });
+                }
+              });
+            }
+            
+            if (hasRemoved) {
               affectedLists.add(listId);
             }
           });

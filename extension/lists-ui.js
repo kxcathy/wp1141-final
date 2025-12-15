@@ -200,36 +200,81 @@ function getAllTabsFromList(list) {
   
   const tabs = [];
   
-  // 1. 未分組分頁
-  const ungroupedTabs = list.ungroupedTabs || [];
-  ungroupedTabs.forEach((tab, index) => {
-    tabs.push({
-      tab,
-      location: {
-        locationType: 'ungrouped',
-        groupId: null,
-        groupIndex: null,
-        tabIndex: index
+  // 優先使用新的 items 結構
+  if (list.items && Array.isArray(list.items)) {
+    let ungroupedIndex = 0;
+    let groupIndex = 0;
+    
+    list.items.forEach((item, itemIndex) => {
+      if (item.type === 'ungroup') {
+        // 未分組分頁
+        const tab = item.tabs?.[0]; // ungroup 類型只有一個 tab
+        if (tab) {
+          tabs.push({
+            tab,
+            location: {
+              locationType: 'ungrouped',
+              groupId: null,
+              groupIndex: null,
+              tabIndex: ungroupedIndex,
+              itemId: item.id,
+              itemIndex: itemIndex
+            }
+          });
+          ungroupedIndex++;
+        }
+      } else if (item.type === 'group') {
+        // 群組內分頁
+        const groupTabs = item.tabs || [];
+        groupTabs.forEach((tab, tabIndex) => {
+          tabs.push({
+            tab,
+            location: {
+              locationType: 'group',
+              groupId: item.id,
+              groupIndex: groupIndex,
+              tabIndex: tabIndex,
+              itemId: item.id,
+              itemIndex: itemIndex
+            }
+          });
+        });
+        groupIndex++;
       }
     });
-  });
-  
-  // 2. 群組內分頁
-  const groups = list.groups || [];
-  groups.forEach((group, groupIndex) => {
-    const groupTabs = group.tabs || [];
-    groupTabs.forEach((tab, tabIndex) => {
+  } else {
+    // 向後兼容：使用舊結構
+    // 1. 未分組分頁
+    const ungroupedTabs = list.ungroupedTabs || [];
+    ungroupedTabs.forEach((tab, index) => {
       tabs.push({
         tab,
         location: {
-          locationType: 'group',
-          groupId: group.id,
-          groupIndex: groupIndex,
-          tabIndex: tabIndex
+          locationType: 'ungrouped',
+          groupId: null,
+          groupIndex: null,
+          tabIndex: index
         }
       });
     });
-  });
+    
+    // 2. 群組內分頁
+    const groups = list.groups || [];
+    groups.forEach((group, groupIndex) => {
+      const groupTabs = group.tabs || [];
+      groupTabs.forEach((tab, tabIndex) => {
+        tabs.push({
+          tab,
+          location: {
+            locationType: 'group',
+            groupId: group.id,
+            groupIndex: groupIndex,
+            tabIndex: tabIndex
+          }
+        });
+      });
+    });
+  }
   
   return tabs;
 }
@@ -283,10 +328,19 @@ function findDuplicateTabs(targetListId) {
         if (normalizedTargetUrl === normalizedOtherUrl) {
           // 取得群組名稱（如果在群組中）
           let groupName = null;
-          if (otherLocation.locationType === 'group' && otherList.groups) {
-            const group = otherList.groups[otherLocation.groupIndex];
-            if (group) {
-              groupName = group.name || '未命名群組';
+          if (otherLocation.locationType === 'group') {
+            // 優先使用新的 items 結構
+            if (otherList.items && Array.isArray(otherList.items) && otherLocation.itemId) {
+              const groupItem = otherList.items.find(item => item.id === otherLocation.itemId && item.type === 'group');
+              if (groupItem) {
+                groupName = groupItem.name || '未命名群組';
+              }
+            } else if (otherList.groups && otherLocation.groupIndex !== null) {
+              // 向後兼容：使用舊結構
+              const group = otherList.groups[otherLocation.groupIndex];
+              if (group) {
+                groupName = group.name || '未命名群組';
+              }
             }
           }
           
@@ -305,10 +359,19 @@ function findDuplicateTabs(targetListId) {
     if (otherListsWithDuplicate.length > 0) {
       // 取得目標清單中的群組名稱（如果在群組中）
       let targetGroupName = null;
-      if (targetLocation.locationType === 'group' && targetList.groups) {
-        const group = targetList.groups[targetLocation.groupIndex];
-        if (group) {
-          targetGroupName = group.name || '未命名群組';
+      if (targetLocation.locationType === 'group') {
+        // 優先使用新的 items 結構
+        if (targetList.items && Array.isArray(targetList.items) && targetLocation.itemId) {
+          const groupItem = targetList.items.find(item => item.id === targetLocation.itemId && item.type === 'group');
+          if (groupItem) {
+            targetGroupName = groupItem.name || '未命名群組';
+          }
+        } else if (targetList.groups && targetLocation.groupIndex !== null) {
+          // 向後兼容：使用舊結構
+          const group = targetList.groups[targetLocation.groupIndex];
+          if (group) {
+            targetGroupName = group.name || '未命名群組';
+          }
         }
       }
       
@@ -406,7 +469,8 @@ function handlePointerDown(event, element, type, location, listId) {
       event.target.closest('a') ||
       event.target.closest('.group-collapse-button') ||
       event.target.closest('.delete-button') ||
-      event.target.closest('.group-color-select-container')) {
+      event.target.closest('.group-color-select-container') ||
+      event.target.closest('.group-name')) {
     return;
   }
 
@@ -5598,7 +5662,8 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
   groupName.textContent = group.name;
   if (isPageView) {
     groupName.contentEditable = false;
-    groupName.addEventListener('click', () => {
+    groupName.addEventListener('click', (e) => {
+      e.stopPropagation(); // 阻止事件冒泡到 groupHeader，避免觸發拖曳
       groupName.contentEditable = true;
       groupName.focus();
       const range = document.createRange();
@@ -5607,7 +5672,8 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
       sel.removeAllRanges();
       sel.addRange(range);
     });
-    groupName.addEventListener('blur', async () => {
+    groupName.addEventListener('blur', async (e) => {
+      e.stopPropagation(); // 阻止事件冒泡，避免觸發拖曳
       groupName.contentEditable = false;
       const newName = groupName.textContent.trim();
       if (newName && newName !== group.name) {
@@ -5622,6 +5688,7 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
       }
     });
     groupName.addEventListener('keydown', (e) => {
+      e.stopPropagation(); // 阻止事件冒泡，避免觸發拖曳
       if (e.key === 'Enter') {
         e.preventDefault();
         groupName.blur();
@@ -5707,17 +5774,30 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
       e.stopPropagation();
       
       const groupName = group.name || '未命名群組';
-      showConfirmToast(
-        `確定要刪除群組「${groupName}」？\n此操作將移除群組內所有分頁資料。`,
-        async () => {
-          try {
-            await deleteGroup(listId, group.id);
-          } catch (error) {
-            console.error('刪除群組失敗:', error);
-            showStatus('無法刪除群組', 'error');
-          }
+      const isEmpty = !group.tabs || group.tabs.length === 0;
+      
+      // 如果群組為空，直接刪除，不需要確認
+      if (isEmpty) {
+        try {
+          await deleteGroup(listId, group.id);
+        } catch (error) {
+          console.error('刪除群組失敗:', error);
+          showStatus('無法刪除群組', 'error');
         }
-      );
+      } else {
+        // 如果群組有分頁，顯示確認提示
+        showConfirmToast(
+          `確定要刪除群組「${groupName}」？\n此操作將移除群組內所有分頁資料。`,
+          async () => {
+            try {
+              await deleteGroup(listId, group.id);
+            } catch (error) {
+              console.error('刪除群組失敗:', error);
+              showStatus('無法刪除群組', 'error');
+            }
+          }
+        );
+      }
     });
     groupHeader.appendChild(deleteButton);
   }
@@ -7727,27 +7807,40 @@ function showMergeListModal(sourceListId) {
     return;
   }
 
-  // 檢查來源清單是否有分頁（使用新結構：groups 和 ungroupedTabs）
+  // 檢查來源清單是否有分頁（優先使用新結構 items）
   let hasTabs = false;
   
-  // 檢查 ungroupedTabs
-  if (sourceList.ungroupedTabs && Array.isArray(sourceList.ungroupedTabs) && sourceList.ungroupedTabs.length > 0) {
-    hasTabs = true;
-  }
-  
-  // 檢查所有群組中的分頁
-  if (!hasTabs && sourceList.groups && Array.isArray(sourceList.groups)) {
-    for (const group of sourceList.groups) {
-      if (group.tabs && Array.isArray(group.tabs) && group.tabs.length > 0) {
+  // 優先檢查新的 items 結構
+  if (sourceList.items && Array.isArray(sourceList.items)) {
+    for (const item of sourceList.items) {
+      if (item.tabs && Array.isArray(item.tabs) && item.tabs.length > 0) {
         hasTabs = true;
         break;
       }
     }
   }
   
-  // 向後相容：檢查舊結構 list.tabs
-  if (!hasTabs && sourceList.tabs && Array.isArray(sourceList.tabs) && sourceList.tabs.length > 0) {
-    hasTabs = true;
+  // 向後兼容：檢查舊結構
+  if (!hasTabs) {
+    // 檢查 ungroupedTabs
+    if (sourceList.ungroupedTabs && Array.isArray(sourceList.ungroupedTabs) && sourceList.ungroupedTabs.length > 0) {
+      hasTabs = true;
+    }
+    
+    // 檢查所有群組中的分頁
+    if (!hasTabs && sourceList.groups && Array.isArray(sourceList.groups)) {
+      for (const group of sourceList.groups) {
+        if (group.tabs && Array.isArray(group.tabs) && group.tabs.length > 0) {
+          hasTabs = true;
+          break;
+        }
+      }
+    }
+    
+    // 向後相容：檢查更舊結構 list.tabs
+    if (!hasTabs && sourceList.tabs && Array.isArray(sourceList.tabs) && sourceList.tabs.length > 0) {
+      hasTabs = true;
+    }
   }
   
   if (!hasTabs) {
@@ -7860,29 +7953,49 @@ function showMergeListModal(sourceListId) {
     const listInfo = document.createElement('div');
     listInfo.className = 'merge-list-item-info';
     
-    // 計算群組數量
-    const groupCount = (list.groups && Array.isArray(list.groups)) ? list.groups.length : 0;
-    
-    // 計算總分頁數量（包含所有群組中的分頁和未分組分頁）
+    // 計算群組數量和總分頁數量（優先使用新的 items 結構）
+    let groupCount = 0;
     let totalTabCount = 0;
     
-    // 計算未分組分頁數量
-    if (list.ungroupedTabs && Array.isArray(list.ungroupedTabs)) {
-      totalTabCount += list.ungroupedTabs.length;
-    }
-    
-    // 計算所有群組中的分頁數量
-    if (list.groups && Array.isArray(list.groups)) {
-      list.groups.forEach((group) => {
-        if (group.tabs && Array.isArray(group.tabs)) {
-          totalTabCount += group.tabs.length;
+    // 優先使用新的 items 結構
+    if (list.items && Array.isArray(list.items)) {
+      list.items.forEach((item) => {
+        if (item.type === 'group') {
+          // 群組
+          groupCount++;
+          if (item.tabs && Array.isArray(item.tabs)) {
+            totalTabCount += item.tabs.length;
+          }
+        } else if (item.type === 'ungroup') {
+          // 未分組分頁（每個 ungroup item 只有一個 tab）
+          if (item.tabs && Array.isArray(item.tabs) && item.tabs.length > 0) {
+            totalTabCount += 1;
+          }
         }
       });
-    }
-    
-    // 向後相容：檢查舊結構 list.tabs
-    if (totalTabCount === 0 && list.tabs && Array.isArray(list.tabs)) {
-      totalTabCount = list.tabs.length;
+    } else {
+      // 向後兼容：使用舊結構
+      // 計算群組數量
+      groupCount = (list.groups && Array.isArray(list.groups)) ? list.groups.length : 0;
+      
+      // 計算未分組分頁數量
+      if (list.ungroupedTabs && Array.isArray(list.ungroupedTabs)) {
+        totalTabCount += list.ungroupedTabs.length;
+      }
+      
+      // 計算所有群組中的分頁數量
+      if (list.groups && Array.isArray(list.groups)) {
+        list.groups.forEach((group) => {
+          if (group.tabs && Array.isArray(group.tabs)) {
+            totalTabCount += group.tabs.length;
+          }
+        });
+      }
+      
+      // 向後相容：檢查更舊結構 list.tabs
+      if (totalTabCount === 0 && list.tabs && Array.isArray(list.tabs)) {
+        totalTabCount = list.tabs.length;
+      }
     }
     
     // 顯示格式：X個群組、X個分頁
@@ -9214,6 +9327,16 @@ async function addListEntry(listId, tab, groupId = null) {
 async function loadBookmarkSelector(container) {
   container.innerHTML = '';
   
+  // 查找表單，確保在載入書籤前表單已經初始化
+  const form = container.closest('.add-entry-form') || container.closest('.inline-add-form');
+  if (!form || !form.setSelectedBookmarks) {
+    console.error('載入書籤選擇器時無法找到表單或 setSelectedBookmarks 函數', {
+      form: !!form,
+      formClassName: form?.className,
+      hasSetSelectedBookmarks: !!form?.setSelectedBookmarks
+    });
+  }
+  
   const loading = document.createElement('div');
   loading.className = 'bookmark-selector-loading';
   loading.textContent = '載入書籤中...';
@@ -9226,7 +9349,8 @@ async function loadBookmarkSelector(container) {
 
     if (response?.status === 'ok' && response.bookmarksTree) {
       container.innerHTML = '';
-      const bookmarkTree = createBookmarkTree(response.bookmarksTree, container);
+      // 傳遞 form 給 createBookmarkTree，確保能找到表單
+      const bookmarkTree = createBookmarkTree(response.bookmarksTree, container, form);
       container.appendChild(bookmarkTree);
     } else {
       throw new Error(response?.message || '無法載入書籤');
@@ -9242,17 +9366,23 @@ async function loadBookmarkSelector(container) {
 }
 
 // 建立書籤樹 UI
-function createBookmarkTree(bookmarksTree, container) {
+function createBookmarkTree(bookmarksTree, container, form = null) {
   const tree = document.createElement('div');
   tree.className = 'bookmark-tree';
 
+  // 如果沒有傳入 form，嘗試從 container 查找
+  if (!form) {
+    form = container.closest('.add-entry-form') || container.closest('.inline-add-form');
+  }
+  
   // 過濾掉根節點，只顯示實際的書籤資料夾
   const rootNodes = Array.isArray(bookmarksTree) ? bookmarksTree : [bookmarksTree];
   
   rootNodes.forEach((rootNode) => {
     if (rootNode.children && rootNode.children.length > 0) {
       rootNode.children.forEach((node) => {
-        const nodeElement = createBookmarkNode(node, container);
+        // 傳遞 form 給 createBookmarkNode，確保能找到表單
+        const nodeElement = createBookmarkNode(node, form || container);
         if (nodeElement) {
           tree.appendChild(nodeElement);
         }
@@ -9264,7 +9394,7 @@ function createBookmarkTree(bookmarksTree, container) {
 }
 
 // 建立書籤節點 UI
-function createBookmarkNode(node, container) {
+function createBookmarkNode(node, formOrContainer) {
   if (!node || !node.id) {
     return null;
   }
@@ -9284,7 +9414,9 @@ function createBookmarkNode(node, container) {
     checkbox.dataset.bookmarkTitle = node.title || '未命名書籤';
 
     checkbox.addEventListener('change', (e) => {
-      updateSelectedBookmarks(container, checkbox, e.target.checked);
+      // 如果 formOrContainer 是表單，直接使用；否則使用 container 查找表單
+      const form = formOrContainer?.tagName === 'FORM' ? formOrContainer : formOrContainer?.closest('.add-entry-form') || formOrContainer?.closest('.inline-add-form');
+      updateSelectedBookmarks(formOrContainer, checkbox, e.target.checked, form);
     });
 
     const label = document.createElement('label');
@@ -9327,9 +9459,9 @@ function createBookmarkNode(node, container) {
     folderContent.className = 'bookmark-folder-content';
     folderContent.style.display = 'none';
 
-    // 遞迴建立子節點
+    // 遞迴建立子節點（傳遞相同的 formOrContainer）
     node.children.forEach((child) => {
-      const childElement = createBookmarkNode(child, container);
+      const childElement = createBookmarkNode(child, formOrContainer);
       if (childElement) {
         folderContent.appendChild(childElement);
       }
@@ -9359,12 +9491,28 @@ function createBookmarkNode(node, container) {
 }
 
 // 更新選中的書籤列表
-function updateSelectedBookmarks(container, checkbox, isChecked) {
-  const form = container.closest('.inline-add-form');
+function updateSelectedBookmarks(container, checkbox, isChecked, form = null) {
+  // 如果沒有傳入 form，嘗試從 container 查找
+  if (!form) {
+    // 如果 container 本身就是表單，直接使用
+    if (container?.tagName === 'FORM') {
+      form = container;
+    } else {
+      // 否則查找表單：先嘗試 add-entry-form，再嘗試 inline-add-form（向後兼容）
+      form = container?.closest?.('.add-entry-form') || container?.closest?.('.inline-add-form');
+    }
+  }
+  
   if (!form || !form.setSelectedBookmarks) {
     console.error('無法找到表單或 setSelectedBookmarks 函數', { 
       form: !!form, 
-      hasSetSelectedBookmarks: !!form?.setSelectedBookmarks 
+      formClassName: form?.className,
+      formTagName: form?.tagName,
+      hasSetSelectedBookmarks: !!form?.setSelectedBookmarks,
+      container: container,
+      containerTagName: container?.tagName,
+      containerClassName: container?.className,
+      containerParent: container?.parentElement?.className
     });
     return;
   }

@@ -552,7 +552,10 @@ button:disabled {
   font-size: 0.85rem;
   color: #64748b;
   margin-bottom: 6px;
-  word-break: break-all;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
 }
 
 .duplicate-other-lists {
