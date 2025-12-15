@@ -1627,7 +1627,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === 'toggle-group-pin') {
     ensureState().then(() => {
-      const { listId, groupId } = message;
+      const { listId, groupId, pinned } = message;
       const list = lists.find((l) => l.id === listId);
 
       if (!list) {
@@ -1637,12 +1637,38 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       // 優先使用最新結構（items）
       if (list.items && Array.isArray(list.items)) {
-        const groupItem = list.items.find(item => item.type === 'group' && item.id === groupId);
-        if (!groupItem) {
+        const groupItemIndex = list.items.findIndex(item => item.type === 'group' && item.id === groupId);
+        if (groupItemIndex === -1) {
           sendResponse({ status: 'error', message: 'Group not found' });
           return;
         }
-        groupItem.pinned = !groupItem.pinned;
+        
+        const groupItem = list.items[groupItemIndex];
+        const shouldPin = pinned !== undefined ? pinned : !groupItem.pinned;
+        
+        // 更新釘選狀態
+        groupItem.pinned = shouldPin;
+        
+        // 從 items 中移除
+        list.items.splice(groupItemIndex, 1);
+        
+        // 重新插入到正確位置
+        if (shouldPin) {
+          // 釘選：移動到最前面
+          list.items.unshift(groupItem);
+        } else {
+          // 取消釘選：移動到最後一個已釘選 item 之後
+          let insertIndex = 0;
+          while (insertIndex < list.items.length) {
+            const currentItem = list.items[insertIndex];
+            if (currentItem.pinned) {
+              insertIndex++;
+            } else {
+              break;
+            }
+          }
+          list.items.splice(insertIndex, 0, groupItem);
+        }
       } else {
         // 向後兼容：使用舊結構
         const group = findGroupInList(list, groupId);
@@ -1650,7 +1676,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ status: 'error', message: 'Group not found' });
           return;
         }
-        group.pinned = !group.pinned;
+        group.pinned = pinned !== undefined ? pinned : !group.pinned;
       }
 
       saveState()

@@ -2549,6 +2549,213 @@ async function endPointerDrag(event) {
     }
   } catch (error) {
     console.error('[Drag] 執行拖曳排序時發生錯誤:', error);
+    return;
+  }
+  
+  // 階段3：自動釘選/取消釘選邏輯
+  // 在排序完成後，根據目標位置自動調整釘選狀態
+  try {
+    await handleAutoPinOnDrag(list, draggedType, draggedId, sourceGroupId, targetInfo, insertType);
+  } catch (error) {
+    console.error('[Drag] 執行自動釘選邏輯時發生錯誤:', error);
+  }
+}
+
+/**
+ * 處理拖曳時的自動釘選/取消釘選邏輯
+ * @param {Object} list - 清單對象
+ * @param {string} draggedType - 拖曳類型（'group'/'tab'）
+ * @param {string} draggedId - 被拖曳的 ID（群組 ID 或 tab URL）
+ * @param {string} sourceGroupId - 來源群組 ID（如果是群組內分頁）
+ * @param {Object} targetInfo - 目標資訊
+ * @param {string} insertType - 插入位置（'before'/'after'）
+ */
+async function handleAutoPinOnDrag(list, draggedType, draggedId, sourceGroupId, targetInfo, insertType) {
+  if (!list || !list.items || !Array.isArray(list.items)) {
+    return;
+  }
+  
+  const { targetType, targetItemId, targetGroupId } = targetInfo;
+  
+  // 只處理會影響 items 陣列順序的拖曳情況
+  // 1. 群組拖曳：直接影響 item 順序
+  // 2. 未分組分頁拖曳：影響 ungroup item 順序
+  // 3. 群組內分頁拖曳：不影響 item 順序，不需要處理
+  
+  let draggedItemId = null;
+  let targetItem = null;
+  
+  if (draggedType === 'group') {
+    // 群組拖曳：draggedId 就是 itemId
+    draggedItemId = draggedId;
+    
+    // 找到目標 item
+    if (targetItemId) {
+      const targetItemResult = findItemById(list, targetItemId);
+      if (targetItemResult) {
+        targetItem = targetItemResult.item;
+      }
+    }
+  } else if (draggedType === 'tab') {
+    // 分頁拖曳：需要判斷是否為未分組分頁
+    const isDraggedUngrouped = !sourceGroupId || sourceGroupId === 'ungrouped' || sourceGroupId === null;
+    
+    if (!isDraggedUngrouped) {
+      // 群組內分頁拖曳：不影響 item 順序，不需要處理
+      return;
+    }
+    
+    // 未分組分頁拖曳：找到對應的 ungroup item
+    const draggedItemResult = findItemByTabUrl(list, draggedId);
+    if (!draggedItemResult) {
+      // 如果找不到，可能是因為分頁被移入群組了，不需要處理
+      return;
+    }
+    
+    draggedItemId = draggedItemResult.item.id;
+    
+    // 找到目標 item
+    if (targetType === 'group' || targetType === 'tab') {
+      // 如果目標是群組或 tab，需要找到對應的 item
+      if (targetItemId) {
+        const targetItemResult = findItemById(list, targetItemId);
+        if (targetItemResult) {
+          targetItem = targetItemResult.item;
+        }
+      } else if (targetGroupId) {
+        // 如果目標是群組，但沒有 targetItemId，嘗試用 targetGroupId 查找
+        const targetItemResult = findItemById(list, targetGroupId);
+        if (targetItemResult) {
+          targetItem = targetItemResult.item;
+        }
+      } else if (targetType === 'tab') {
+        // 如果目標是未分組的 tab，找到對應的 ungroup item
+        const targetTabUrl = targetInfo.targetTabUrl;
+        if (targetTabUrl) {
+          const targetItemResult = findItemByTabUrl(list, targetTabUrl);
+          if (targetItemResult) {
+            targetItem = targetItemResult.item;
+          }
+        }
+      }
+    }
+  }
+  
+  // 如果找不到被拖曳的 item，不需要處理
+  if (!draggedItemId) {
+    return;
+  }
+  
+  const draggedItemResult = findItemById(list, draggedItemId);
+  if (!draggedItemResult) {
+    return;
+  }
+  
+  const draggedItem = draggedItemResult.item;
+  
+  // 如果沒有目標 item（拖曳到最後），根據最後一個 item 的狀態決定
+  if (!targetItem) {
+    // 如果 items 為空，不需要處理
+    if (list.items.length === 0) {
+      return;
+    }
+    
+    // 找到最後一個 item
+    const lastItem = list.items[list.items.length - 1];
+    
+    // 如果最後一個 item 是未釘選的，被拖曳的 item 應該取消釘選
+    if (!lastItem.pinned && draggedItem.pinned) {
+      // 只更新狀態，不重新排序
+      draggedItem.pinned = false;
+      
+      // 如果是 ungroup item，同時更新 tab 的 pinned 狀態
+      if (draggedItem.type === 'ungroup' && draggedItem.tabs.length > 0) {
+        draggedItem.tabs[0].pinned = false;
+      }
+      
+      // 保存變更（不重新排序，保持拖曳後的順序）
+      await persistItemsOrder(list.id, list.items);
+      await fetchAllLists();
+    }
+    return;
+  }
+  
+  // 判斷目標 item 的釘選狀態
+  const targetIsPinned = targetItem.pinned || false;
+  
+  // 判斷被拖曳的 item 應該的釘選狀態
+  let shouldBePinned = draggedItem.pinned || false;
+  
+  if (targetIsPinned) {
+    // 目標是已釘選的 item：自動釘選
+    if (insertType === 'before') {
+      // 拖曳到已釘選 item 前面：應該釘選
+      shouldBePinned = true;
+    } else if (insertType === 'after') {
+      // 拖曳到已釘選 item 後面：需要檢查後面是否還有釘選 item
+      const targetItemIndex = list.items.findIndex(item => item.id === targetItem.id);
+      if (targetItemIndex !== -1) {
+        // 檢查後面是否還有釘選 item
+        let hasPinnedAfter = false;
+        for (let i = targetItemIndex + 1; i < list.items.length; i++) {
+          if (list.items[i].pinned) {
+            hasPinnedAfter = true;
+            break;
+          }
+        }
+        
+        if (hasPinnedAfter) {
+          // 後面還有釘選 item：應該釘選
+          shouldBePinned = true;
+        } else {
+          // 後面沒有釘選 item：這是已釘選區域和未釘選區域的邊界
+          // 根據計畫，拖曳到最後一個已釘選 item 後面應該保持釘選
+          shouldBePinned = true;
+        }
+      }
+    }
+  } else {
+    // 目標是未釘選的 item：自動取消釘選
+    if (insertType === 'before') {
+      // 拖曳到未釘選 item 前面：需要檢查前面是否還有未釘選 item
+      const targetItemIndex = list.items.findIndex(item => item.id === targetItem.id);
+      if (targetItemIndex !== -1) {
+        // 檢查前面是否還有未釘選 item
+        let hasUnpinnedBefore = false;
+        for (let i = targetItemIndex - 1; i >= 0; i--) {
+          if (!list.items[i].pinned) {
+            hasUnpinnedBefore = true;
+            break;
+          }
+        }
+        
+        if (hasUnpinnedBefore || targetItemIndex === 0) {
+          // 前面還有未釘選 item 或這是第一個 item：應該取消釘選
+          shouldBePinned = false;
+        } else {
+          // 前面沒有未釘選 item（即目標是第一個未釘選 item）：應該取消釘選
+          shouldBePinned = false;
+        }
+      }
+    } else if (insertType === 'after') {
+      // 拖曳到未釘選 item 後面：應該取消釘選
+      shouldBePinned = false;
+    }
+  }
+  
+  // 如果釘選狀態需要改變，只更新狀態，不重新排序（順序由拖曳操作決定）
+  if (shouldBePinned !== draggedItem.pinned) {
+    // 更新 item 的 pinned 狀態
+    draggedItem.pinned = shouldBePinned;
+    
+    // 如果是 ungroup item，同時更新 tab 的 pinned 狀態
+    if (draggedItem.type === 'ungroup' && draggedItem.tabs.length > 0) {
+      draggedItem.tabs[0].pinned = shouldBePinned;
+    }
+    
+    // 保存變更（不重新排序，保持拖曳後的順序）
+    await persistItemsOrder(list.id, list.items);
+    await fetchAllLists();
   }
 }
 
@@ -3872,19 +4079,9 @@ async function updateTabTitle(listId, location, title) {
 }
 
 async function toggleGroupPin(listId, groupId, shouldPin) {
-  const response = await chrome.runtime.sendMessage({
-    type: 'toggle-group-pin',
-    listId,
-    groupId,
-    pinned: shouldPin
-  });
-
-  if (response?.status === 'ok') {
-    allLists = response.allLists;
-    await fetchAllLists();
-  } else {
-    throw new Error(response?.message || '無法更新群組釘選狀態');
-  }
+  // 使用統一的釘選函數（直接在前端處理，不需要通過 background script）
+  // 這樣可以保持一致性，並且減少消息傳遞
+  await togglePinForItem(listId, groupId, shouldPin);
 }
 
 async function deleteGroup(listId, groupId) {
@@ -3936,60 +4133,83 @@ async function updateGroupColor(listId, groupId, color) {
 }
 
 /**
+ * 統一處理 item（群組或未分組分頁）的釘選/取消釘選
+ * @param {string} listId - 清單 ID
+ * @param {string} itemId - item ID（可以是 group ID 或 ungroup item ID）
+ * @param {boolean} shouldPin - 是否釘選
+ */
+async function togglePinForItem(listId, itemId, shouldPin) {
+  const list = allLists.find(l => l.id === listId);
+  if (!list) throw new Error('找不到清單');
+  
+  // 確保 list.items 存在
+  if (!list.items || !Array.isArray(list.items)) {
+    list.items = [];
+  }
+  
+  const items = list.items;
+  
+  // 找到對應的 item
+  const itemResult = findItemById(list, itemId);
+  if (!itemResult) throw new Error('找不到 item');
+  
+  const { itemIndex, item } = itemResult;
+  
+  // 更新釘選狀態
+  item.pinned = shouldPin;
+  
+  // 如果是 ungroup item，同時更新 tab 的 pinned 狀態
+  if (item.type === 'ungroup' && item.tabs.length > 0) {
+    item.tabs[0].pinned = shouldPin;
+  }
+  
+  // 從 items 中移除
+  items.splice(itemIndex, 1);
+  
+  // 重新插入到正確位置
+  if (shouldPin) {
+    // 釘選：移動到最前面
+    items.unshift(item);
+  } else {
+    // 取消釘選：移動到最後一個已釘選 item 之後
+    let insertIndex = 0;
+    while (insertIndex < items.length) {
+      const currentItem = items[insertIndex];
+      if (currentItem.pinned) {
+        insertIndex++;
+      } else {
+        break;
+      }
+    }
+    items.splice(insertIndex, 0, item);
+  }
+  
+  // 保存變更
+  await persistItemsOrder(listId, list.items);
+  await fetchAllLists();
+}
+
+/**
  * 處理「未分組頁面」的釘選/取消釘選
- * [修正後邏輯]：透過操作 Visual Order 來移動分頁，並透過 syncState 自動修正群組位置
+ * [向後兼容]：內部調用 togglePinForItem
  */
 async function togglePinForUngroupedTab(listId, tabUrl, shouldPin) {
   const list = allLists.find((l) => l.id === listId);
   if (!list) throw new Error('找不到清單');
 
   // 確保 list.items 存在
-  if (!list.items) {
+  if (!list.items || !Array.isArray(list.items)) {
     list.items = [];
   }
 
-  const items = list.items;
-  
   // 找到包含該 tab 的 ungroup item
-  const itemIndex = items.findIndex(item => 
-    item.type === 'ungroup' && item.tabs[0]?.url === tabUrl
-  );
+  const itemResult = findItemByTabUrl(list, tabUrl);
+  if (!itemResult) throw new Error('找不到分頁');
   
-  if (itemIndex === -1) throw new Error('找不到分頁');
+  const itemId = itemResult.item.id;
   
-  const item = items[itemIndex];
-  const tab = item.tabs[0];
-  
-  if (!tab) throw new Error('找不到分頁');
-  
-  // 更新釘選狀態
-  tab.pinned = shouldPin;
-  item.pinned = shouldPin;
-  
-  // 從 items 中移除
-  items.splice(itemIndex, 1);
-  
-  // 重新插入到正確位置
-    if (shouldPin) {
-    // 釘選：移動到最前面
-    items.unshift(item);
-    } else {
-    // 取消釘選：移動到最後一個已釘選分頁之後
-      let insertIndex = 0;
-    while (insertIndex < items.length) {
-      const currentItem = items[insertIndex];
-      if (currentItem.type === 'ungroup' && currentItem.tabs[0]?.pinned) {
-          insertIndex++;
-        } else {
-          break;
-        }
-      }
-    items.splice(insertIndex, 0, item);
-  }
-  
-  // 保存（直接保存 items，不再需要更新 _insertAfterUngroupedIndex）
-  await persistItemsOrder(listId, list.items);
-  await fetchAllLists();
+  // 使用統一的釘選函數
+  await togglePinForItem(listId, itemId, shouldPin);
 }
 
 /**
@@ -5340,8 +5560,6 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
   });
   
   groupHeader.appendChild(toggleButton);
-  
-  // 移除群組標題的釘選按鈕（不再支援群組釘選）
 
   const groupName = document.createElement('h4');
   groupName.className = 'group-name';
@@ -5384,6 +5602,51 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
   groupHeader.appendChild(groupName);
 
   if (isPageView) {
+    // 添加釘選按鈕（群組和未分組分頁都可以釘選）
+    // 顯示在開啟群組按鈕的左側
+    const pinButton = document.createElement('button');
+    pinButton.type = 'button';
+    pinButton.className = 'pin-button';
+    pinButton.setAttribute('aria-label', '釘選群組');
+    
+    // 使用 SVG icon
+    const pinIcon = createSVGIcon(group.pinned ? 'public/pin.svg' : 'public/pin_off.svg');
+    if (pinIcon) {
+      pinButton.appendChild(pinIcon);
+    } else {
+      pinButton.textContent = '📌'; // 後備方案
+    }
+    
+    // 樣式：如果已釘選，加上 active class
+    if (group.pinned) {
+      pinButton.classList.add('pin-button--active');
+    }
+    
+    pinButton.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        const newPinnedState = !group.pinned;
+        await toggleGroupPin(listId, group.id, newPinnedState);
+        // 更新 icon
+        pinButton.innerHTML = '';
+        const newPinIcon = createSVGIcon(newPinnedState ? 'public/pin.svg' : 'public/pin_off.svg');
+        if (newPinIcon) {
+          pinButton.appendChild(newPinIcon);
+        }
+        if (newPinnedState) {
+          pinButton.classList.add('pin-button--active');
+        } else {
+          pinButton.classList.remove('pin-button--active');
+        }
+        // 更新 group 對象的狀態
+        group.pinned = newPinnedState;
+      } catch (error) {
+        console.error('更新群組釘選狀態失敗:', error);
+        showStatus('無法更新群組釘選狀態', 'error');
+      }
+    });
+    groupHeader.appendChild(pinButton);
+    
     // 添加開啟群組按鈕
     const list = allLists.find((l) => l.id === listId);
     if (list) {
