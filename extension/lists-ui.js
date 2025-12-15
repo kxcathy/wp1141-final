@@ -837,6 +837,38 @@ function isElementInViewport(rect) {
 }
 
 /**
+ * 管理「視覺上為空」的分頁容器可見性
+ *
+ * 當某個 `ul.ungrouped-tabs` 或 `.tabs-container` 裡的子元素都被拖走時，
+ * 容器本身仍然保留 margin/padding，會留下多餘的垂直空白。
+ *
+ * 規則：
+ * - 若容器內沒有任何「可見且非 placeholder」的子元素，且也沒有 placeholder，則暫時隱藏
+ * - 只要之後有子元素或 placeholder，便恢復顯示
+ */
+function manageEmptyContainers() {
+  const containers = document.querySelectorAll('.ungrouped-tabs, .tabs-container');
+
+  containers.forEach((container) => {
+    // 是否有可見子元素（排除 placeholder）
+    const hasVisibleChildren = Array.from(container.children).some((child) => {
+      if (child.classList.contains('drag-placeholder')) return false;
+      const style = window.getComputedStyle(child);
+      return style.display !== 'none';
+    });
+
+    // 如果還有 placeholder，容器必須顯示，否則 placeholder 會看不見
+    const hasPlaceholder = !!container.querySelector('.drag-placeholder');
+
+    if (!hasVisibleChildren && !hasPlaceholder) {
+      container.style.display = 'none';
+    } else {
+      container.style.display = '';
+    }
+  });
+}
+
+/**
  * 檢查是否應該更新 placeholder 位置（穩定性判斷）
  * @param {HTMLElement} newTarget - 新的目標元素
  * @param {string} newPosition - 新的插入位置
@@ -1377,6 +1409,9 @@ function performCollisionDetection() {
           targetContainer
         );
       }
+
+      // DOM 結構變動後，檢查是否有容器成為「視覺上的空容器」
+      manageEmptyContainers();
       
       // 記錄目標清單 ID（用於跨清單拖曳）
       if (closestTarget && closestTarget.listId) {
