@@ -755,6 +755,12 @@ button:disabled {
   gap: 8px;
 }
 
+/* 在 tab-title 後面添加一個 flex spacer，讓按鈕靠右 */
+.tab-title-row .tab-title-spacer {
+  flex: 1;
+  min-width: 0;
+}
+
 .tab-favicon {
   width: 16px;
   height: 16px;
@@ -773,14 +779,14 @@ button:disabled {
 }
 
 .tab-title {
-  flex: 1;
+  /* 移除 flex: 1，讓 link 只佔據文本的實際寬度，而不是整行 */
   color: #2563eb;
   text-decoration: none;
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 0.9rem;
+  max-width: 100%; /* 確保不會超出容器 */
 }
 
 .tab-title:hover {

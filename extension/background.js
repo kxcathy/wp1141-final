@@ -121,15 +121,175 @@ function getCurrentList() {
   return lists.find((list) => list.id === currentListId);
 }
 
+// ============================================================================
+// 資料結構遷移：從 groups + ungroupedTabs 轉換為 items 陣列
+// ============================================================================
+
+/**
+ * [已停用] 將舊的 groups + ungroupedTabs 結構遷移為新的 items 陣列結構
+ * 
+ * ⚠️ 此函數已停用，不再自動遷移舊資料。
+ * 這樣可以確保舊資料不會被自動修改，測試時可以創建新清單來測試新機制。
+ * 如果需要遷移，可以手動調用此函數。
+ * 
+ * @deprecated 不再自動調用，保留僅供手動遷移使用
+ * @param {Object} list - 舊結構的清單物件
+ * @returns {Object} - 新結構的清單物件（包含 items 陣列）
+ */
+function migrateToItemsStructure(list) {
+  // 如果已經是新結構（有 items），直接返回
+  if (list.items && Array.isArray(list.items)) {
+    return list;
+  }
+
+  // 如果沒有 groups 和 ungroupedTabs，返回空 items
+  const groups = list.groups || [];
+  const ungroupedTabs = list.ungroupedTabs || [];
+  
+  if (groups.length === 0 && ungroupedTabs.length === 0) {
+    return {
+      ...list,
+      items: []
+    };
+  }
+
+  // 建立 items 陣列
+  const items = [];
+  
+  // 處理有 _insertAfterUngroupedIndex 的群組
+  const sortedGroups = [...groups].sort((a, b) => {
+    if (a.pinned && !b.pinned) return -1;
+    if (!a.pinned && b.pinned) return 1;
+    return 0;
+  });
+  
+  const groupsWithInsertPos = sortedGroups.filter(g => g._insertAfterUngroupedIndex !== undefined);
+  
+  if (groupsWithInsertPos.length > 0) {
+    // 有插入位置的群組：依據 _insertAfterUngroupedIndex 插入
+    const insertPoints = groupsWithInsertPos
+      .map((g, idx) => ({ 
+        group: g, 
+        groupIndex: sortedGroups.indexOf(g),
+        pos: g._insertAfterUngroupedIndex 
+      }))
+      .sort((a, b) => a.pos - b.pos);
+    
+    let ungroupedIdx = 0;
+    const renderedGroupIndices = new Set();
+    
+    // 依序插入未分組分頁和群組
+    for (const insertPoint of insertPoints) {
+      // 插入未分組分頁直到達到插入點位置
+      while (ungroupedIdx < insertPoint.pos && ungroupedIdx < ungroupedTabs.length) {
+        items.push({
+          type: 'tab',
+          id: ungroupedTabs[ungroupedIdx].url || `tab-${Date.now()}-${Math.random()}`,
+          ...ungroupedTabs[ungroupedIdx]
+        });
+        ungroupedIdx++;
+      }
+      
+      // 插入群組（如果還沒插入過）
+      if (!renderedGroupIndices.has(insertPoint.groupIndex)) {
+        items.push({
+          type: 'group',
+          id: insertPoint.group.id,
+          name: insertPoint.group.name,
+          color: insertPoint.group.color || 'grey',
+          pinned: Boolean(insertPoint.group.pinned),
+          chromeGroupId: insertPoint.group.chromeGroupId || null,
+          tabs: (insertPoint.group.tabs || []).map(tab => ({
+            type: 'tab',
+            id: tab.url || `tab-${Date.now()}-${Math.random()}`,
+            ...tab
+          }))
+        });
+        renderedGroupIndices.add(insertPoint.groupIndex);
+      }
+    }
+    
+    // 插入剩餘的未分組分頁
+    while (ungroupedIdx < ungroupedTabs.length) {
+      items.push({
+        type: 'tab',
+        id: ungroupedTabs[ungroupedIdx].url || `tab-${Date.now()}-${Math.random()}`,
+        ...ungroupedTabs[ungroupedIdx]
+      });
+      ungroupedIdx++;
+    }
+    
+    // 插入沒有 _insertAfterUngroupedIndex 的群組（放在最後）
+    sortedGroups.forEach((group, groupIdx) => {
+      if (!renderedGroupIndices.has(groupIdx)) {
+        items.push({
+          type: 'group',
+          id: group.id,
+          name: group.name,
+          color: group.color || 'grey',
+          pinned: Boolean(group.pinned),
+          chromeGroupId: group.chromeGroupId || null,
+          tabs: (group.tabs || []).map(tab => ({
+            type: 'tab',
+            id: tab.url || `tab-${Date.now()}-${Math.random()}`,
+            ...tab
+          }))
+        });
+      }
+    });
+  } else {
+    // 沒有插入位置的群組：先插入所有未分組分頁，再插入所有群組
+    ungroupedTabs.forEach((tab) => {
+      items.push({
+        type: 'tab',
+        id: tab.url || `tab-${Date.now()}-${Math.random()}`,
+        ...tab
+      });
+    });
+    
+    sortedGroups.forEach((group) => {
+      items.push({
+        type: 'group',
+        id: group.id,
+        name: group.name,
+        color: group.color || 'grey',
+        pinned: Boolean(group.pinned),
+        chromeGroupId: group.chromeGroupId || null,
+        tabs: (group.tabs || []).map(tab => ({
+          type: 'tab',
+          id: tab.url || `tab-${Date.now()}-${Math.random()}`,
+          ...tab
+        }))
+      });
+    });
+  }
+  
+  // 返回新結構（保留所有其他屬性，包括舊的 groups 和 ungroupedTabs 以確保向後相容）
+  return {
+    ...list,
+    items: items,
+    // 保留舊結構以確保向後相容，讓舊機制仍可使用
+    groups: list.groups,
+    ungroupedTabs: list.ungroupedTabs
+  };
+}
+
 async function saveState() {
   // 清理暫存清單的舊 tabs 屬性，確保只保存 ungroupedTabs
+  // 對於已遷移到 items 結構的清單，移除舊的 groups 和 ungroupedTabs（但保留以向後相容）
   const cleanedLists = lists.map((list) => {
     const isStash = list.id === STASH_LIST_ID || list.isStash === true;
+    
+    // 暫存清單：移除舊的 tabs 屬性
     if (isStash && list.tabs) {
-      // 移除舊的 tabs 屬性，只保留 ungroupedTabs
       const { tabs, ...listWithoutTabs } = list;
       return listWithoutTabs;
     }
+    
+    // 一般清單：如果已遷移到 items 結構，可以選擇性地移除舊結構
+    // 目前保留 groups 和 ungroupedTabs 以確保向後相容
+    // 未來可以移除：const { groups, ungroupedTabs, ...rest } = list;
+    
     return list;
   });
   
@@ -141,7 +301,7 @@ const stateInitialization = loadState().then(async (state) => {
     state.lists?.map((list) => {
       const isStash = list.id === STASH_LIST_ID || list.isStash === true;
       
-      // 暫存清單：將舊的 tabs 遷移到 ungroupedTabs
+      // 暫存清單：將舊的 tabs 遷移到 ungroupedTabs（保持舊結構，暫不遷移到 items）
       if (isStash) {
         // 如果暫存清單還有舊的 tabs 結構，遷移到 ungroupedTabs
         if (list.tabs && (!list.ungroupedTabs || list.ungroupedTabs.length === 0)) {
@@ -174,9 +334,12 @@ const stateInitialization = loadState().then(async (state) => {
         };
       }
       
-      // 一般清單：Migrate old format (tabs array) to new format (groups array)
+      // 一般清單：先處理舊格式遷移，再遷移到 items 結構
+      let processedList = list;
+      
+      // 步驟 1：Migrate old format (tabs array) to new format (groups array)
       if (list.tabs && !list.groups) {
-        return {
+        processedList = {
           ...list,
           sharedInfo: list.sharedInfo || null,
           groups: [{
@@ -193,26 +356,33 @@ const stateInitialization = loadState().then(async (state) => {
           }],
           ungroupedTabs: []
         };
-      }
-      // New format with groups
-      return {
-        ...list,
-        sharedInfo: list.sharedInfo || null,
-        groups: (list.groups || []).map((group) => ({
-          ...group,
-          pinned: Boolean(group.pinned),
-          tabs: (group.tabs || []).map((tab) => ({
+      } else if (list.groups || list.ungroupedTabs) {
+        // 步驟 2：確保格式正確
+        processedList = {
+          ...list,
+          sharedInfo: list.sharedInfo || null,
+          groups: (list.groups || []).map((group) => ({
+            ...group,
+            pinned: Boolean(group.pinned),
+            tabs: (group.tabs || []).map((tab) => ({
+              ...tab,
+              note: tab.note || '',
+              pinned: Boolean(tab.pinned)
+            }))
+          })),
+          ungroupedTabs: (list.ungroupedTabs || []).map((tab) => ({
             ...tab,
             note: tab.note || '',
             pinned: Boolean(tab.pinned)
           }))
-        })),
-        ungroupedTabs: (list.ungroupedTabs || []).map((tab) => ({
-          ...tab,
-          note: tab.note || '',
-          pinned: Boolean(tab.pinned)
-        }))
-      };
+        };
+      }
+      
+      // 步驟 3：不自動遷移到 items 結構，只使用現有的 items（如果有的話）
+      // 如果清單沒有 items，保持使用舊的 groups + ungroupedTabs 結構
+      // 這樣可以確保舊資料不會被自動遷移，新清單可以手動使用 items 結構
+      
+      return processedList;
     }) ?? [];
   currentListId = state.currentListId;
   
@@ -224,6 +394,11 @@ const stateInitialization = loadState().then(async (state) => {
   
   // 更新 badge
   await updateStashBadge();
+  
+  // 注意：不再自動遷移到 items 結構
+  // - 舊清單繼續使用 groups + ungroupedTabs 結構
+  // - 新清單可以手動使用 items 結構（在創建時設置）
+  // - 這樣可以確保舊資料不會被自動修改，測試時可以創建新清單來測試新機制
 });
 
 const ensureState = () => stateInitialization;
@@ -914,58 +1089,74 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // 按照分頁在視窗中的順序排序（確保順序正確）
         const sortedTabs = [...tabs].sort((a, b) => (a.index || 0) - (b.index || 0));
 
-        // Organize tabs into groups (保持順序)
-        const groupsMap = new Map();
-        const ungroupedTabs = [];
+        // 新清單直接使用 items 結構（不自動遷移舊清單）
+        // 按照視覺順序構建 items 陣列
+        const items = [];
+        const groupsMapForItems = new Map(); // 用於構建 items 中的群組
         
-        // 記錄每個群組第一次出現的位置（用於設置 _insertAfterUngroupedIndex）
-        const groupFirstAppearance = new Map();
-        let ungroupedCount = 0;
-
-        // 按照視覺順序遍歷分頁，建立正確的順序
+        // 按照視覺順序遍歷分頁，構建 items
         sortedTabs.forEach((tab) => {
           const tabData = {
-            id: tab.id,
+            type: 'tab',
+            id: tab.url || `tab-${Date.now()}-${Math.random()}`,
             title: tab.title,
             url: tab.url,
             pinned: Boolean(tab.pinned),
             note: '',
-            favIconUrl: tab.favIconUrl || null // 添加 favicon URL
+            favIconUrl: tab.favIconUrl || null
           };
 
           if (tab.groupId !== chrome.tabs.TAB_GROUP_ID_NONE && groupMap.has(tab.groupId)) {
             const groupId = tab.groupId.toString();
-            if (!groupsMap.has(groupId)) {
+            if (!groupsMapForItems.has(groupId)) {
+              // 第一次遇到這個群組，創建群組 item 並插入到 items
               const groupInfo = groupMap.get(tab.groupId);
-              groupsMap.set(groupId, {
+              const groupItem = {
+                type: 'group',
                 id: generateListId(),
                 chromeGroupId: groupId,
                 name: groupInfo.name,
                 color: groupInfo.color,
-                tabs: [],
                 pinned: false,
-                _insertAfterUngroupedIndex: undefined // 稍後會設置
-              });
-              // 記錄群組第一次出現時，前面有多少個未分組分頁
-              groupFirstAppearance.set(groupId, ungroupedCount);
+                tabs: []
+              };
+              groupsMapForItems.set(groupId, groupItem);
+              // 插入群組到 items（在當前位置）
+              items.push(groupItem);
             }
-            groupsMap.get(groupId).tabs.push(tabData);
+            // 將分頁加入群組的 tabs 陣列
+            groupsMapForItems.get(groupId).tabs.push(tabData);
           } else {
-            ungroupedTabs.push(tabData);
-            ungroupedCount++;
+            // 未分組分頁直接加入 items
+            items.push(tabData);
           }
-        });
-
-        // Convert groups map to array and set _insertAfterUngroupedIndex
-        const groups = Array.from(groupsMap.values()).map(group => {
-          const chromeGroupId = group.chromeGroupId;
-          if (groupFirstAppearance.has(chromeGroupId)) {
-            group._insertAfterUngroupedIndex = groupFirstAppearance.get(chromeGroupId);
-          }
-          return group;
         });
         
-        // Store ungrouped tabs separately (not in a group)
+        // 為了向後兼容，也構建 groups 和 ungroupedTabs（但新機制主要使用 items）
+        const groups = Array.from(groupsMapForItems.values()).map(group => ({
+          id: group.id,
+          chromeGroupId: group.chromeGroupId,
+          name: group.name,
+          color: group.color,
+          pinned: group.pinned,
+          tabs: group.tabs.map(tab => ({
+            title: tab.title,
+            url: tab.url,
+            pinned: tab.pinned,
+            note: tab.note || '',
+            favIconUrl: tab.favIconUrl
+          }))
+        }));
+        const ungroupedTabs = items
+          .filter(item => item.type === 'tab')
+          .map(tab => ({
+            title: tab.title,
+            url: tab.url,
+            pinned: tab.pinned,
+            note: tab.note || '',
+            favIconUrl: tab.favIconUrl
+          }));
+        
         const newList = {
           id: generateListId(),
           name: `新清單 ${new Date().toLocaleString('zh-TW', {
@@ -976,8 +1167,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           })}`,
           createdAt: Date.now(),
           sharedInfo: null,
-          groups: groups,
-          ungroupedTabs: ungroupedTabs
+          items: items, // 新機制使用 items
+          groups: groups, // 向後兼容
+          ungroupedTabs: ungroupedTabs // 向後兼容
         };
 
         lists.unshift(newList);
@@ -1662,6 +1854,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       group.color = color || group.color;
+      
+      // 如果清單使用 items 結構，也需要更新 items 中的群組顏色
+      if (list.items && Array.isArray(list.items)) {
+        const groupItem = list.items.find(item => item.type === 'group' && item.id === groupId);
+        if (groupItem) {
+          groupItem.color = color || groupItem.color;
+        }
+      }
 
       saveState()
         .then(() =>
@@ -2338,6 +2538,69 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       } catch (error) {
         console.error('查詢父清單失敗:', error);
         sendResponse({ status: 'ok', listId: null, listName: null });
+      }
+    });
+    return true;
+  }
+
+  // Phase 3: 更新清單的 items 結構（從 DOM 反序列化）
+  if (message?.type === 'update-list-items') {
+    ensureState().then(async () => {
+      try {
+        const { listId, items } = message;
+        
+        if (!listId || !items || !Array.isArray(items)) {
+          sendResponse({ status: 'error', message: '缺少必要的參數' });
+          return;
+        }
+        
+        const list = lists.find((l) => l.id === listId);
+        if (!list) {
+          sendResponse({ status: 'error', message: '找不到目標清單' });
+          return;
+        }
+        
+        // 更新 items 陣列
+        list.items = items;
+        
+        // 同時更新 groups 和 ungroupedTabs（向後相容）
+        // 從 items 重建 groups 和 ungroupedTabs
+        const groups = [];
+        const ungroupedTabs = [];
+        
+        items.forEach((item) => {
+          if (item.type === 'tab') {
+            // 移除 type 和 id，保留其他屬性
+            const { type, id, ...tabData } = item;
+            ungroupedTabs.push(tabData);
+          } else if (item.type === 'group') {
+            // 移除 type，保留其他屬性（包括 tabs）
+            const { type, ...groupData } = item;
+            // 處理群組內的 tabs，移除 type
+            if (groupData.tabs) {
+              groupData.tabs = groupData.tabs.map(tab => {
+                const { type: tabType, id: tabId, ...tabData } = tab;
+                return tabData;
+              });
+            }
+            groups.push(groupData);
+          }
+        });
+        
+        list.groups = groups;
+        list.ungroupedTabs = ungroupedTabs;
+        
+        // 保存狀態
+        await saveState();
+        
+        sendResponse({ 
+          status: 'ok', 
+          list: { ...list }, // 返回更新後的清單副本
+          allLists: lists
+        });
+      } catch (error) {
+        console.error('更新清單 items 失敗:', error);
+        sendResponse({ status: 'error', message: '無法更新清單' });
       }
     });
     return true;
