@@ -528,7 +528,25 @@ function getTabByLocation(list, location) {
       if (item.type === 'group') {
         // 群組：檢查是否在目標群組內
         if (location.locationType === 'group' && item.id === location.groupId) {
-          if (location.tabIndex >= 0 && location.tabIndex < item.tabs.length) {
+          // 優先使用 tabUrl 匹配（更可靠）
+          if (location.tabUrl) {
+            const tabIndex = item.tabs.findIndex(tab => tab.url === location.tabUrl);
+            if (tabIndex !== -1) {
+              return {
+                group: {
+                  id: item.id,
+                  name: item.name || '未命名群組',
+                  color: item.color || 'grey',
+                  tabs: item.tabs || [],
+                  pinned: item.pinned || false,
+                },
+                tabIndex: tabIndex,
+                tab: item.tabs[tabIndex],
+                isUngrouped: false
+              };
+            }
+          } else if (location.tabIndex >= 0 && location.tabIndex < item.tabs.length) {
+            // 向後兼容：使用 tabIndex
             return {
               group: {
                 id: item.id,
@@ -545,14 +563,28 @@ function getTabByLocation(list, location) {
         }
         currentVisualIndex++; // 群組佔用一個視覺位置
       } else if (item.type === 'ungroup') {
-        // 未分組分頁：檢查是否匹配
+        // 未分組分頁：使用 tabUrl 或 itemId 匹配（更可靠）
         if (location.locationType === 'ungrouped' && item.tabs.length > 0) {
           const tab = item.tabs[0];
-          // 通過視覺索引匹配（因為 ungroup item 只有一個 tab）
-          if (currentVisualIndex === location.tabIndex) {
+          let shouldMatch = false;
+          
+          // 優先使用 itemId 匹配（最可靠）
+          if (location.itemId && item.id === location.itemId) {
+            shouldMatch = true;
+          }
+          // 其次使用 tabUrl 匹配
+          else if (location.tabUrl && tab.url === location.tabUrl) {
+            shouldMatch = true;
+          }
+          // 向後兼容：使用視覺索引匹配
+          else if (location.tabIndex !== undefined && currentVisualIndex === location.tabIndex) {
+            shouldMatch = true;
+          }
+          
+          if (shouldMatch) {
             return {
               group: null,
-              tabIndex: location.tabIndex,
+              tabIndex: location.tabIndex !== undefined ? location.tabIndex : currentVisualIndex,
               tab: tab,
               isUngrouped: true
             };
@@ -609,51 +641,66 @@ function getTabByLocation(list, location) {
 
 // 根據位置資訊移除分頁
 function removeTabByLocation(list, location) {
-  if (!list || !location) return false;
+  if (!list || !location) return { removed: false, groupWillBeEmpty: false };
   
   // 優先使用最新結構（items）
   if (list.items && Array.isArray(list.items)) {
-    let currentVisualIndex = 0;
-    
     for (let i = 0; i < list.items.length; i++) {
       const item = list.items[i];
       
       if (item.type === 'group') {
         // 群組：檢查是否在目標群組內
         if (location.locationType === 'group' && item.id === location.groupId) {
-          if (location.tabIndex >= 0 && location.tabIndex < item.tabs.length) {
-            // 從群組中移除該 tab
+          // 檢查刪除後群組是否會變空
+          const willBeEmpty = item.tabs.length === 1;
+          
+          // 優先使用 tabUrl 匹配（更可靠）
+          if (location.tabUrl) {
+            const tabIndex = item.tabs.findIndex(tab => tab.url === location.tabUrl);
+            if (tabIndex !== -1) {
+              item.tabs.splice(tabIndex, 1);
+              return { removed: true, groupWillBeEmpty: willBeEmpty, groupId: item.id };
+            }
+          } else if (location.tabIndex >= 0 && location.tabIndex < item.tabs.length) {
+            // 向後兼容：使用 tabIndex
             item.tabs.splice(location.tabIndex, 1);
-            // 如果群組變空，可以選擇移除群組 item（目前保留空群組）
-            return true;
+            return { removed: true, groupWillBeEmpty: willBeEmpty, groupId: item.id };
           }
         }
-        currentVisualIndex++; // 群組佔用一個視覺位置
       } else if (item.type === 'ungroup') {
-        // 未分組分頁：檢查是否匹配
+        // 未分組分頁：使用 tabUrl 或 itemId 匹配
         if (location.locationType === 'ungrouped' && item.tabs.length > 0) {
-          // 通過視覺索引匹配（因為 ungroup item 只有一個 tab）
-          if (currentVisualIndex === location.tabIndex) {
+          let shouldRemove = false;
+          
+          // 優先使用 itemId 匹配（最可靠）
+          if (location.itemId && item.id === location.itemId) {
+            shouldRemove = true;
+          } 
+          // 其次使用 tabUrl 匹配
+          else if (location.tabUrl && item.tabs[0].url === location.tabUrl) {
+            shouldRemove = true;
+          }
+          
+          if (shouldRemove) {
             // 移除整個 ungroup item
             list.items.splice(i, 1);
-            return true;
+            return { removed: true, groupWillBeEmpty: false };
           }
-          currentVisualIndex++;
         }
       }
     }
     
-    return false;
+    return { removed: false, groupWillBeEmpty: false };
   }
   
   // 向後兼容：使用舊結構
   if (location.locationType === 'ungrouped') {
     // 從 ungroupedTabs 移除
     if (!list.ungroupedTabs || location.tabIndex < 0 || location.tabIndex >= list.ungroupedTabs.length) {
-      return false;
+      return { removed: false, groupWillBeEmpty: false };
     }
     list.ungroupedTabs.splice(location.tabIndex, 1);
-    return true;
+    return { removed: true, groupWillBeEmpty: false };
   } else if (location.locationType === 'group') {
     // 從群組中移除
     let group = null;
@@ -661,7 +708,7 @@ function removeTabByLocation(list, location) {
     // 優先使用 groupIndex（如果提供）
     if (location.groupIndex !== null && location.groupIndex !== undefined) {
       if (!list.groups || location.groupIndex < 0 || location.groupIndex >= list.groups.length) {
-        return false;
+        return { removed: false, groupWillBeEmpty: false };
       }
       group = list.groups[location.groupIndex];
     } else if (location.groupId) {
@@ -670,15 +717,18 @@ function removeTabByLocation(list, location) {
     }
     
     if (!group || !group.tabs || location.tabIndex < 0 || location.tabIndex >= group.tabs.length) {
-      return false;
+      return { removed: false, groupWillBeEmpty: false };
     }
+    
+    // 檢查刪除後群組是否會變空
+    const willBeEmpty = group.tabs.length === 1;
     
     group.tabs.splice(location.tabIndex, 1);
     // 注意：不移除空群組，保留空群組結構
-    return true;
+    return { removed: true, groupWillBeEmpty: willBeEmpty, groupId: group.id };
   }
   
-  return false;
+  return { removed: false, groupWillBeEmpty: false };
 }
 
 // ========== 合併清單輔助函數 ==========
@@ -1067,8 +1117,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const isStashList = targetList.id === STASH_LIST_ID || targetList.isStash === true;
 
       // 使用統一的 removeTabByLocation 函數（已支援新舊結構）
-      const removed = removeTabByLocation(targetList, location);
-      if (!removed) {
+      const result = removeTabByLocation(targetList, location);
+      if (!result.removed) {
         sendResponse({ status: 'error', message: 'Tab not found' });
         return;
       }
@@ -1082,7 +1132,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           if (isStashList) {
             await updateStashBadge();
           }
-          sendResponse({ status: 'ok', list: targetList, allLists: lists });
+          sendResponse({ 
+            status: 'ok', 
+            list: targetList, 
+            allLists: lists,
+            groupWillBeEmpty: result.groupWillBeEmpty || false,
+            groupId: result.groupId || null
+          });
         })
         .catch((error) => {
           console.error('Failed to persist delete:', error);

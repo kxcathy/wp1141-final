@@ -83,7 +83,25 @@ function getTabByLocation(list, location) {
       if (item.type === 'group') {
         // 群組：檢查是否在目標群組內
         if (location.locationType === 'group' && item.id === location.groupId) {
-          if (location.tabIndex >= 0 && location.tabIndex < item.tabs.length) {
+          // 優先使用 tabUrl 匹配（更可靠）
+          if (location.tabUrl) {
+            const tabIndex = item.tabs.findIndex(tab => tab.url === location.tabUrl);
+            if (tabIndex !== -1) {
+              return {
+                group: {
+                  id: item.id,
+                  name: item.name || '未命名群組',
+                  color: item.color || 'grey',
+                  tabs: item.tabs || [],
+                  pinned: item.pinned || false,
+                },
+                tabIndex: tabIndex,
+                tab: item.tabs[tabIndex],
+                isUngrouped: false
+              };
+            }
+          } else if (location.tabIndex >= 0 && location.tabIndex < item.tabs.length) {
+            // 向後兼容：使用 tabIndex
             return {
               group: {
                 id: item.id,
@@ -100,14 +118,28 @@ function getTabByLocation(list, location) {
         }
         currentVisualIndex++; // 群組佔用一個視覺位置
       } else if (item.type === 'ungroup') {
-        // 未分組分頁：檢查是否匹配
+        // 未分組分頁：使用 tabUrl 或 itemId 匹配（更可靠）
         if (location.locationType === 'ungrouped' && item.tabs.length > 0) {
           const tab = item.tabs[0];
-          // 通過視覺索引匹配（因為 ungroup item 只有一個 tab）
-          if (currentVisualIndex === location.tabIndex) {
+          let shouldMatch = false;
+          
+          // 優先使用 itemId 匹配（最可靠）
+          if (location.itemId && item.id === location.itemId) {
+            shouldMatch = true;
+          }
+          // 其次使用 tabUrl 匹配
+          else if (location.tabUrl && tab.url === location.tabUrl) {
+            shouldMatch = true;
+          }
+          // 向後兼容：使用視覺索引匹配
+          else if (location.tabIndex !== undefined && currentVisualIndex === location.tabIndex) {
+            shouldMatch = true;
+          }
+          
+          if (shouldMatch) {
             return {
               group: null,
-              tabIndex: location.tabIndex,
+              tabIndex: location.tabIndex !== undefined ? location.tabIndex : currentVisualIndex,
               tab: tab,
               isUngrouped: true
             };
@@ -1018,8 +1050,8 @@ function updatePlaceholderPosition(targetElement, insertPosition) {
   } else {
       // 如果 insertBeforeElement 不在 targetParent 中，插入到最後
       console.warn('[Drag] insertBeforeElement 不在 targetParent 中，插入到最後');
-      targetParent.appendChild(placeholder);
-    }
+    targetParent.appendChild(placeholder);
+  }
   } else {
     targetParent.appendChild(placeholder);
   }
@@ -2572,9 +2604,9 @@ async function endPointerDrag(event) {
  */
 async function handleAutoPinOnDrag(list, draggedType, draggedId, sourceGroupId, targetInfo, insertType) {
   if (!list || !list.items || !Array.isArray(list.items)) {
-    return;
-  }
-  
+        return;
+      }
+      
   const { targetType, targetItemId, targetGroupId } = targetInfo;
   
   // 只處理會影響 items 陣列順序的拖曳情況
@@ -2732,7 +2764,7 @@ async function handleAutoPinOnDrag(list, draggedType, draggedId, sourceGroupId, 
         if (hasUnpinnedBefore || targetItemIndex === 0) {
           // 前面還有未釘選 item 或這是第一個 item：應該取消釘選
           shouldBePinned = false;
-        } else {
+  } else {
           // 前面沒有未釘選 item（即目標是第一個未釘選 item）：應該取消釘選
           shouldBePinned = false;
         }
@@ -4141,7 +4173,7 @@ async function updateGroupColor(listId, groupId, color) {
 async function togglePinForItem(listId, itemId, shouldPin) {
   const list = allLists.find(l => l.id === listId);
   if (!list) throw new Error('找不到清單');
-  
+
   // 確保 list.items 存在
   if (!list.items || !Array.isArray(list.items)) {
     list.items = [];
@@ -4167,20 +4199,20 @@ async function togglePinForItem(listId, itemId, shouldPin) {
   items.splice(itemIndex, 1);
   
   // 重新插入到正確位置
-  if (shouldPin) {
+    if (shouldPin) {
     // 釘選：移動到最前面
     items.unshift(item);
-  } else {
+    } else {
     // 取消釘選：移動到最後一個已釘選 item 之後
-    let insertIndex = 0;
+      let insertIndex = 0;
     while (insertIndex < items.length) {
       const currentItem = items[insertIndex];
       if (currentItem.pinned) {
-        insertIndex++;
-      } else {
-        break;
+          insertIndex++;
+        } else {
+          break;
+        }
       }
-    }
     items.splice(insertIndex, 0, item);
   }
   
@@ -5767,20 +5799,35 @@ function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList, isLastT
     item.dataset.tabUrl = tab.url;
     item.dataset.groupId = groupId || 'ungrouped';
     
-    // 構建 location 對象
+    // 構建 location 對象（包含 tabUrl 以便可靠匹配）
     const location = groupId && groupId !== 'ungrouped' && groupId !== null
       ? {
           locationType: 'group',
           groupId: groupId,
           groupIndex: groupIndex,
-          tabIndex: tabIndex
+          tabIndex: tabIndex,
+          tabUrl: tab.url // 添加 tabUrl 以便可靠匹配
         }
       : {
           locationType: 'ungrouped',
           groupId: null,
           groupIndex: null,
-          tabIndex: tabIndex
+          tabIndex: tabIndex,
+          tabUrl: tab.url // 添加 tabUrl 以便可靠匹配
         };
+    
+    // 如果是未分組分頁，查找對應的 itemId
+    if (location.locationType === 'ungrouped') {
+      const list = allLists.find(l => l.id === listId);
+      if (list && list.items) {
+        const itemResult = list.items.find(item => 
+          item.type === 'ungroup' && item.tabs && item.tabs.length > 0 && item.tabs[0].url === tab.url
+        );
+        if (itemResult) {
+          location.itemId = itemResult.id;
+        }
+      }
+    }
     
     // 綁定 pointerdown 事件（新的拖曳系統）
     item.addEventListener('pointerdown', (e) => {
@@ -5930,20 +5977,36 @@ function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList, isLastT
       const noteText = noteRow ? noteRow.querySelector('.tab-note') : null;
       const titleEl = item.querySelector('.tab-title');
       if (noteText) {
-        // 構建 location 對象
+        // 構建 location 對象（包含 tabUrl 以便可靠匹配）
         const location = groupId && groupId !== 'ungrouped' && groupId !== null
           ? {
               locationType: 'group',
               groupId: groupId,
               groupIndex: groupIndex, // 從參數獲取
-              tabIndex: tabIndex
+              tabIndex: tabIndex,
+              tabUrl: tab.url // 添加 tabUrl 以便可靠匹配
             }
           : {
               locationType: 'ungrouped',
               groupId: null,
               groupIndex: null,
-              tabIndex: tabIndex
+              tabIndex: tabIndex,
+              tabUrl: tab.url // 添加 tabUrl 以便可靠匹配
             };
+        
+        // 如果是未分組分頁，查找對應的 itemId
+        if (location.locationType === 'ungrouped') {
+          const list = allLists.find(l => l.id === listId);
+          if (list && list.items) {
+            const itemResult = list.items.find(item => 
+              item.type === 'ungroup' && item.tabs && item.tabs.length > 0 && item.tabs[0].url === tab.url
+            );
+            if (itemResult) {
+              location.itemId = itemResult.id;
+            }
+          }
+        }
+        
         showNoteEditor(listId, tab, noteText, titleEl, location);
       }
     });
@@ -5972,20 +6035,36 @@ function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList, isLastT
       `確定要刪除分頁「${tabTitle}」？`,
       async () => {
         try {
-          // 構建 location 對象
+          // 構建 location 對象（包含 tabUrl 和 itemId 以便可靠匹配）
           const location = groupId && groupId !== 'ungrouped' && groupId !== null
             ? {
                 locationType: 'group',
                 groupId: groupId,
                 groupIndex: groupIndex,
-                tabIndex: tabIndex
+                tabIndex: tabIndex,
+                tabUrl: tab.url // 添加 tabUrl 以便可靠匹配
               }
             : {
                 locationType: 'ungrouped',
                 groupId: null,
                 groupIndex: null,
-                tabIndex: tabIndex
+                tabIndex: tabIndex,
+                tabUrl: tab.url, // 添加 tabUrl 以便可靠匹配
+                itemId: null // 將在下面設置
               };
+          
+          // 如果是未分組分頁，查找對應的 itemId
+          if (location.locationType === 'ungrouped') {
+            const list = allLists.find(l => l.id === listId);
+            if (list && list.items) {
+              const itemResult = list.items.find(item => 
+                item.type === 'ungroup' && item.tabs && item.tabs.length > 0 && item.tabs[0].url === tab.url
+              );
+              if (itemResult) {
+                location.itemId = itemResult.id;
+              }
+            }
+          }
           
           const response = await chrome.runtime.sendMessage({ 
             type: 'delete-tab', 
@@ -5995,6 +6074,31 @@ function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList, isLastT
           if (response?.status === 'ok') {
             await fetchAllLists();
             showStatus('已刪除分頁', 'success');
+            
+            // 如果刪除後群組會變空，詢問是否刪除群組
+            if (response.groupWillBeEmpty && response.groupId) {
+              const list = allLists.find(l => l.id === listId);
+              if (list) {
+                const groupItem = list.items?.find(item => item.type === 'group' && item.id === response.groupId);
+                if (groupItem) {
+                  const groupName = groupItem.name || '未命名群組';
+                  showConfirmToast(
+                    `群組「${groupName}」已無分頁，是否要刪除該群組？`,
+                    async () => {
+                      try {
+                        await deleteGroup(listId, response.groupId);
+                      } catch (error) {
+                        console.error('刪除群組失敗:', error);
+                        showStatus('無法刪除群組', 'error');
+                      }
+                    },
+                    null,
+                    '刪除群組',
+                    '保留群組'
+                  );
+                }
+              }
+            }
           } else {
             showStatus('刪除失敗', 'error');
           }
@@ -6147,13 +6251,53 @@ function createGroupColorSelect(listId, group, groupDiv) {
   const closeOptions = () => {
     optionsMenu.classList.remove('is-open');
     activeDropdowns.delete(optionsMenu);
+    // 重置樣式，以便下次打開時重新計算
+    optionsMenu.style.maxHeight = '';
+    optionsMenu.style.overflowY = '';
   };
   
   const openOptions = () => {
     closeAllDropdowns();
     // 計算按鈕位置，設置下拉選單位置
     const buttonRect = button.getBoundingClientRect();
-    optionsMenu.style.top = `${buttonRect.bottom + 4}px`;
+    
+    // 先顯示下拉選單以計算其高度
+    optionsMenu.style.display = 'flex';
+    optionsMenu.style.visibility = 'hidden';
+    const menuHeight = optionsMenu.offsetHeight;
+    optionsMenu.style.display = '';
+    optionsMenu.style.visibility = '';
+    
+    // 計算可用空間
+    const spaceBelow = window.innerHeight - buttonRect.bottom - 4; // 4px 間距
+    const spaceAbove = buttonRect.top - 4; // 4px 間距
+    
+    // 決定下拉選單位置：優先顯示在下方，如果空間不足則顯示在上方
+    let topPosition;
+    if (spaceBelow >= menuHeight) {
+      // 下方有足夠空間，顯示在按鈕下方
+      topPosition = buttonRect.bottom + 4;
+    } else if (spaceAbove >= menuHeight) {
+      // 下方空間不足，但上方有足夠空間，顯示在按鈕上方
+      topPosition = buttonRect.top - menuHeight - 4;
+    } else {
+      // 上下空間都不足，選擇空間較大的一側
+      if (spaceBelow >= spaceAbove) {
+        // 下方空間較大，顯示在下方（可能會被裁剪，但至少可以看到部分選項）
+        topPosition = buttonRect.bottom + 4;
+        // 限制最大高度，使其不超出視窗
+        optionsMenu.style.maxHeight = `${spaceBelow}px`;
+        optionsMenu.style.overflowY = 'auto';
+      } else {
+        // 上方空間較大，顯示在上方
+        topPosition = buttonRect.top - menuHeight - 4;
+        // 限制最大高度，使其不超出視窗
+        optionsMenu.style.maxHeight = `${spaceAbove}px`;
+        optionsMenu.style.overflowY = 'auto';
+      }
+    }
+    
+    optionsMenu.style.top = `${topPosition}px`;
     optionsMenu.style.right = `${window.innerWidth - buttonRect.right}px`;
     optionsMenu.classList.add('is-open');
     activeDropdowns.add(optionsMenu);
@@ -6368,7 +6512,8 @@ function renderTabsForList(list, isCurrentList = false) {
             locationType: 'ungrouped',
             groupId: null,
             groupIndex: null,
-            tabIndex: index
+            tabIndex: index,
+            tabUrl: tab.url // 添加 tabUrl 以便可靠匹配
           };
           showNoteEditor(listId, tab, noteText, titleEl, location);
         }
@@ -6403,7 +6548,8 @@ function renderTabsForList(list, isCurrentList = false) {
               locationType: 'ungrouped',
               groupId: null,
               groupIndex: null,
-              tabIndex: index
+              tabIndex: index,
+              tabUrl: tab.url // 添加 tabUrl 以便可靠匹配
             };
             
             const response = await chrome.runtime.sendMessage({ 
@@ -10041,7 +10187,19 @@ async function fetchAllLists(clearStatus = false) {
       if (isPageView && autoOpenGroupId && autoOpenGroupListId && !autoOpenGroupHandled) {
         const targetList = allLists.find((l) => l.id === autoOpenGroupListId);
         if (targetList) {
-          const targetGroup = targetList.groups?.find((g) => g.id === autoOpenGroupId);
+          // 優先使用新結構（items）查找群組
+          let targetGroup = null;
+          if (targetList.items && Array.isArray(targetList.items)) {
+            const groupItem = targetList.items.find(item => item.type === 'group' && item.id === autoOpenGroupId);
+            if (groupItem) {
+              targetGroup = groupItem;
+            }
+          }
+          // 向後兼容：使用舊結構
+          if (!targetGroup && targetList.groups) {
+            targetGroup = targetList.groups.find((g) => g.id === autoOpenGroupId);
+          }
+          
           if (targetGroup) {
             autoOpenGroupHandled = true;
             setTimeout(async () => {

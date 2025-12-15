@@ -1870,6 +1870,7 @@ body[data-view="page"] .group-header.drag-over {
   padding: 6px 0;
   z-index: 1000;
   min-width: 120px;
+  overflow-y: visible; /* 預設不顯示滾動條，只有在空間不足時才顯示 */
 }
 
 .group-color-select-options.is-open {
