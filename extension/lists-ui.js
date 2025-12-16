@@ -8893,8 +8893,27 @@ function scrollToGroupItem(listId, groupId) {
   
   const groupHeader = document.querySelector(`.group-header[data-group-id="${groupId}"]`);
   if (groupHeader) {
-    // 使用 scrollIntoView，讓瀏覽器自動處理 CSS 的 scroll-margin-top
-    groupHeader.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // 獲取 header 的高度（考慮 sticky header）
+    const mainContent = document.getElementById('main-content');
+    const header = mainContent?.querySelector('header');
+    let headerHeight = 0;
+    if (header) {
+      const headerRect = header.getBoundingClientRect();
+      headerHeight = headerRect.height;
+    }
+    
+    // 計算目標位置：群組標題的位置減去 header 高度，再加上一些額外的間距
+    const groupRect = groupHeader.getBoundingClientRect();
+    const mainContentRect = mainContent?.getBoundingClientRect() || { top: 0 };
+    const currentScrollTop = mainContent?.scrollTop || 0;
+    
+    // 計算目標滾動位置：群組相對於 main-content 的位置，減去 header 高度和額外間距
+    const targetScrollTop = currentScrollTop + groupRect.top - mainContentRect.top - headerHeight - 8;
+    
+    // 平滑滾動到目標位置
+    if (mainContent) {
+      mainContent.scrollTo({ top: Math.max(0, targetScrollTop), behavior: 'smooth' });
+    }
     return;
   }
   
