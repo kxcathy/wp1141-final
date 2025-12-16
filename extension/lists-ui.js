@@ -440,8 +440,10 @@ let lastCollisionCheckTime = 0;
 const COLLISION_CHECK_THROTTLE = 16; // 約 60fps
 
 // 穩定性閾值（避免 placeholder 在相鄰位置間來回切換）
-const PLACEHOLDER_STABILITY_THRESHOLD = 7; // 需要移動 15px 才會切換位置
-const PLACEHOLDER_HYSTERESIS = 8; // 滯後值：在邊界附近需要移動更遠才會切換
+// 穩定性閾值與滯後值：
+// 提高數值可以減少在相鄰位置間來回切換造成的閃爍
+const PLACEHOLDER_STABILITY_THRESHOLD = 12;
+const PLACEHOLDER_HYSTERESIS = 10;
 
 // 自動捲動相關
 let autoScrollAnimationFrame = null; // requestAnimationFrame ID
@@ -797,9 +799,18 @@ function performCollisionDetection() {
   // 過濾出可見區域內的元素，並按垂直位置排序
   const visibleTargets = [];
   for (const target of targets) {
-    const rect = target.element.getBoundingClientRect();
+    // 群組目標只使用 group header 的範圍，避免在群組內部（tabs 區域）判定成「整個群組」
+    let rectElement = target.element;
+    if (target.type === 'group') {
+      const header = target.element.querySelector('.group-header');
+      if (header) {
+        rectElement = header;
+      }
+    }
+
+    const rect = rectElement.getBoundingClientRect();
     if (isElementInViewport(rect)) {
-      visibleTargets.push({ ...target, rect });
+      visibleTargets.push({ ...target, rect, rectElement });
     }
   }
   
@@ -1110,14 +1121,48 @@ function updatePlaceholderPosition(targetElement, insertPosition) {
   if (insertBeforeElement) {
     // 確保 insertBeforeElement 是 targetParent 的子節點
     if (targetParent.contains(insertBeforeElement) && insertBeforeElement.parentNode === targetParent) {
-    targetParent.insertBefore(placeholder, insertBeforeElement);
-  } else {
+      targetParent.insertBefore(placeholder, insertBeforeElement);
+    } else {
       // 如果 insertBeforeElement 不在 targetParent 中，插入到最後
       console.warn('[Drag] insertBeforeElement 不在 targetParent 中，插入到最後');
-    targetParent.appendChild(placeholder);
-  }
+      targetParent.appendChild(placeholder);
+    }
   } else {
     targetParent.appendChild(placeholder);
+  }
+
+  // 調整虛線框內層（drag-placeholder-inner）的水平對齊：
+  // - 拖曳分頁時：左側應與原始分頁元素對齊（不受群組寬度或不同容器 padding 影響）
+  // - 拖曳群組時：左側應與原始群組卡片對齊（不受未分組區域 padding 影響）
+  try {
+    if ((pointerDragState.type === 'tab' || pointerDragState.type === 'group') && sourceElement) {
+      const inner = placeholder.querySelector('.drag-placeholder-inner');
+      if (inner) {
+        const sourceRect = sourceElement.getBoundingClientRect();
+        const placeholderRect = placeholder.getBoundingClientRect();
+        const deltaLeft = sourceRect.left - placeholderRect.left;
+
+        // 僅在差異明顯時才調整，避免浮點誤差導致抖動
+        if (Math.abs(deltaLeft) > 0.5) {
+          inner.style.marginLeft = `${deltaLeft}px`;
+        } else {
+          inner.style.marginLeft = '0px';
+        }
+
+        // Debug：紀錄最終位置，方便檢查對齊是否正確
+        const innerRect = inner.getBoundingClientRect();
+        console.log('[DragDebug] placeholder final position', {
+          draggedType: pointerDragState.type,
+          parentClass: placeholder.parentElement && placeholder.parentElement.className,
+          sourceLeft: sourceRect.left,
+          placeholderLeft: placeholderRect.left,
+          innerLeft: innerRect.left,
+          marginLeft: inner.style.marginLeft,
+        });
+      }
+    }
+  } catch (e) {
+    // 忽略水平對齊的例外，不影響主要拖曳流程
   }
 }
 
@@ -2970,26 +3015,71 @@ function createPlaceholder() {
   const sourceElement = pointerDragState.sourceElement;
   const rect = sourceElement.getBoundingClientRect();
   const computedStyle = window.getComputedStyle(sourceElement);
+  const draggedType = pointerDragState.type;
   
   // 建立 placeholder 元素
   const placeholder = document.createElement('div');
   placeholder.classList.add('drag-placeholder');
   
-  // 設定基本樣式（使用 !important 確保顯示）
+  // 計算 placeholder 寬度：
+  // - 拖曳分頁時：統一使用「群組內分頁」的寬度，避免未分組分頁略寬導致拖入群組時右側突出
+  // - 拖曳群組時：使用群組卡片本身的寬度
+  let placeholderWidth = rect.width;
+  if (draggedType === 'tab') {
+    // 找一個群組內分頁作為寬度基準（若不存在群組，則退回使用目前分頁自身寬度）
+    const groupTab = document.querySelector('.tab-group .tabs-container li');
+    if (groupTab) {
+      const groupRect = groupTab.getBoundingClientRect();
+      placeholderWidth = groupRect.width;
+    }
+  }
+
+  // 設定外層容器樣式（不負責寬高，只負責在版面中占位）
+  // flex: 0 0 auto / align-self: flex-start 確保在 flex 容器中不會被撐高或壓扁
   placeholder.style.cssText = `
-    border: 2px dashed #6366f1 !important;
-    border-radius: 4px !important;
-    background-color: #e0e7ff !important;
-    opacity: 0.6 !important;
     margin: 0 !important;
     padding: 0 !important;
     box-sizing: border-box !important;
+    display: block !important;
+    align-self: flex-start !important;
+    flex: 0 0 auto !important;
+  `;
+
+  // 內層實際顯示虛線框的元素，寬高完全由被拖曳元素決定
+  const inner = document.createElement('div');
+  inner.classList.add('drag-placeholder-inner');
+  inner.style.cssText = `
     min-height: ${rect.height}px !important;
     height: ${rect.height}px !important;
-    width: 100% !important;
-    display: block !important;
-    transition: none !important;
+    width: ${placeholderWidth}px !important;
   `;
+  placeholder.appendChild(inner);
+
+  // Debug：紀錄 placeholder 幾何與拖曳類型，協助觀察是否「看起來不同但程式認為一樣」
+  try {
+    console.log('[DragDebug] createPlaceholder', {
+      draggedType,
+      sourceTag: sourceElement.tagName,
+      rectHeight: rect.height,
+      rectWidth: rect.width,
+      placeholderWidth,
+      parentDisplay: computedStyle.display,
+    });
+    // 延遲量測實際渲染後的大小（含布局影響）
+    setTimeout(() => {
+      const innerRect = inner.getBoundingClientRect();
+      const outerRect = placeholder.getBoundingClientRect();
+      console.log('[DragDebug] placeholder rendered size', {
+        innerHeight: innerRect.height,
+        innerWidth: innerRect.width,
+        innerLeft: innerRect.left,
+        outerLeft: outerRect.left,
+        parentClass: placeholder.parentElement && placeholder.parentElement.className,
+      });
+    }, 0);
+  } catch (e) {
+    // 忽略 debug 例外，不影響正常流程
+  }
   
   // 複製 margin（保持間距）
   const marginTop = computedStyle.marginTop;
@@ -3002,15 +3092,11 @@ function createPlaceholder() {
   if (marginLeft && marginLeft !== '0px') placeholder.style.marginLeft = marginLeft;
   if (marginRight && marginRight !== '0px') placeholder.style.marginRight = marginRight;
   
-  // 如果是列表項，需要保持列表項的顯示方式
+  // 如果是列表項，需要保持列表項的顯示方式，但寬度由上方統一控制
   if (sourceElement.tagName === 'LI') {
     placeholder.style.display = 'list-item';
-    // 對於列表項，寬度應該是 100%（相對於父容器）
-    placeholder.style.width = '100%';
   } else {
     placeholder.style.display = computedStyle.display || 'block';
-    // 對於其他元素，使用固定寬度
-    placeholder.style.width = `${rect.width}px`;
   }
   
   // 插入到原始元素的位置
@@ -3026,10 +3112,10 @@ function createPlaceholder() {
   // 確保 placeholder 有最小高度（如果計算出的高度太小）
   const minVisibleHeight = 40; // 至少 40px 高度才能清楚看到
   if (rect.height < minVisibleHeight) {
-    placeholder.style.minHeight = `${minVisibleHeight}px`;
-    placeholder.style.height = `${minVisibleHeight}px`;
+    inner.style.minHeight = `${minVisibleHeight}px`;
+    inner.style.height = `${minVisibleHeight}px`;
   }
-  
+
   return placeholder;
 }
 
@@ -5951,6 +6037,11 @@ function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList, isLastT
   title.rel = 'noreferrer';
   title.textContent = tab.title || '未命名分頁';
   titleRow.appendChild(title);
+
+  // spacer：佔滿中間空間，讓按鈕們靠到最右邊
+  const spacer = document.createElement('div');
+  spacer.className = 'tab-title-spacer';
+  titleRow.appendChild(spacer);
 
   // 只在未分組分頁顯示釘選按鈕（移到複製按鈕左邊）
   if (isPageView && (groupId === null || groupId === 'ungrouped')) {

@@ -1622,9 +1622,10 @@ body[data-view="page"] .tabs-container li.dragging {
   pointer-events: none;
 }
 
+/* 分頁 hover 的 drop 指示也改成淡色底，避免與 placeholder 的虛線框混淆 */
 body[data-view="page"] .tabs-container li.drag-over {
-  outline: 2px dashed #2563eb;
-  outline-offset: -4px;
+  outline: none;
+  background-color: #e0ecff;
 }
 
 /* 新的拖曳系統樣式 */
@@ -1639,18 +1640,22 @@ body[data-view="page"] .tabs-container li.drag-over {
 }
 
 .drag-placeholder {
+  margin: 0 !important;
+  padding: 0 !important;
+  box-sizing: border-box !important;
+  display: block !important;
+  position: relative;
+}
+
+/* 內層真正顯示虛線框的元素，幾何（寬高）由 JS 動態決定 */
+.drag-placeholder-inner {
   border: 2px dashed #6366f1 !important;
   border-radius: 4px !important;
   background-color: #e0e7ff !important;
   opacity: 0.8 !important;
-  margin: 0 !important;
-  padding: 0 !important;
   box-sizing: border-box !important;
-  min-height: 40px !important;
   transition: transform 0.15s ease-out;
   will-change: transform;
-  display: block !important;
-  width: 100% !important;
 }
 
 /* 群組拖曳樣式 */
@@ -1727,10 +1732,10 @@ body[data-view="page"] .tab-group.dragging {
   color: #475569;
 }
 
-/* Show drop indicator for group header */
+/* Show drop indicator for group header（改成淡色背景，不再用虛線框） */
 body[data-view="page"] .group-header.drag-over {
-  outline: 2px dashed #2563eb;
-  outline-offset: 2px;
+  outline: none;
+  background-color: #e0ecff;
 }
 
 /* Group styles */
