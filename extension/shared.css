@@ -758,6 +758,11 @@ button:disabled {
   gap: 8px;
 }
 
+.tab-title-spacer {
+  flex: 1;
+  min-width: 0;
+}
+
 .tab-favicon {
   width: 16px;
   height: 16px;
@@ -776,7 +781,6 @@ button:disabled {
 }
 
 .tab-title {
-  flex: 1;
   color: #2563eb;
   text-decoration: none;
   min-width: 0;
@@ -784,6 +788,7 @@ button:disabled {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 0.9rem;
+  flex-shrink: 1;
 }
 
 .tab-title:hover {
