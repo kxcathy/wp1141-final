@@ -108,6 +108,40 @@ export async function PUT(
       );
     }
 
+    // 處理 Mongoose 驗證錯誤
+    if (error.name === 'ValidationError') {
+      // 提取字段驗證訊息
+      let errorMessage = '驗證失敗';
+      
+      if (error.errors) {
+        // Mongoose ValidationError：提取第一個字段的驗證訊息
+        const firstError = Object.values(error.errors)[0] as any;
+        if (firstError?.message) {
+          errorMessage = firstError.message;
+        }
+      } else if (error.message) {
+        // 如果是字串格式的錯誤訊息（如 "SharedList validation failed: customId: ..."）
+        // 提取 "customId: " 後面的部分
+        const customIdIndex = error.message.indexOf('customId:');
+        if (customIdIndex !== -1) {
+          const afterCustomId = error.message.substring(customIdIndex + 'customId:'.length).trim();
+          if (afterCustomId) {
+            errorMessage = afterCustomId;
+          }
+        } else {
+          errorMessage = error.message;
+        }
+      }
+      
+      return NextResponse.json(
+        {
+          success: false,
+          error: errorMessage,
+        } as UpdateResponse,
+        { status: 400 }
+      );
+    }
+
     return NextResponse.json(
       {
         success: false,

@@ -1499,6 +1499,7 @@ async function reorderItemInItems(listId, draggedItemId, targetItemId, insertPos
     await persistItemsOrder(listId, targetList.items);
     // 重新載入清單以更新 UI
     await fetchAllLists();
+    showToast('已重新排序', 'success');
   } catch (error) {
     console.error('[Drag] reorderItemInItems: 無法保存排序', error);
     throw error;
@@ -1643,6 +1644,7 @@ async function reorderUngroupedTabInItems(listId, draggedTabUrl, targetTabUrl, i
     await persistItemsOrder(listId, targetList.items);
     // 重新載入清單以更新 UI
     await fetchAllLists();
+    showToast('已重新排序', 'success');
   } catch (error) {
     console.error('[Drag] reorderUngroupedTabInItems: 無法保存排序', error);
     throw error;
@@ -1741,6 +1743,8 @@ async function moveTabToGroup(listId, draggedTabUrl, targetGroupId, targetTabUrl
             await persistItemsOrder(listId, targetList.items);
             // 重新載入清單以更新 UI
             await fetchAllLists();
+            // 在重新載入後顯示 toast，避免被清除
+            showToast('已重新排序', 'success');
           } catch (error) {
             console.error('[Drag] moveTabToGroup: 無法保存排序', error);
             throw error;
@@ -1839,6 +1843,8 @@ async function moveTabToGroup(listId, draggedTabUrl, targetGroupId, targetTabUrl
     await persistItemsOrder(listId, targetList.items);
     // 重新載入清單以更新 UI
     await fetchAllLists();
+    // 在重新載入後顯示 toast，避免被清除
+    showToast('已重新排序', 'success');
   } catch (error) {
     console.error('[Drag] moveTabToGroup: 無法保存排序', error);
     throw error;
@@ -1946,6 +1952,8 @@ async function reorderTabInGroup(listId, groupId, draggedTabUrl, targetTabUrl, i
     await persistItemsOrder(listId, list.items);
     // 重新載入清單以更新 UI
     await fetchAllLists();
+    // 在重新載入後顯示 toast，避免被清除
+    showToast('已重新排序', 'success');
   } catch (error) {
     console.error('[Drag] reorderTabInGroup: 無法保存排序', error);
     throw error;
@@ -2054,6 +2062,7 @@ async function moveTabBetweenGroups(listId, draggedTabUrl, sourceGroupId, target
             await persistItemsOrder(listId, targetList.items);
             // 重新載入清單以更新 UI
             await fetchAllLists();
+            showToast('已重新排序', 'success');
           } catch (error) {
             console.error('[Drag] moveTabBetweenGroups: 無法保存排序', error);
             throw error;
@@ -2145,6 +2154,7 @@ async function moveTabBetweenGroups(listId, draggedTabUrl, sourceGroupId, target
     await persistItemsOrder(listId, targetList.items);
     // 重新載入清單以更新 UI
     await fetchAllLists();
+    showToast('已重新排序', 'success');
   } catch (error) {
     console.error('[Drag] moveTabBetweenGroups: 無法保存排序', error);
     throw error;
@@ -2250,6 +2260,7 @@ async function moveTabFromGroupToUngrouped(listId, draggedTabUrl, sourceGroupId,
             await persistItemsOrder(listId, targetList.items);
             // 重新載入清單以更新 UI
             await fetchAllLists();
+            showToast('已重新排序', 'success');
           } catch (error) {
             console.error('[Drag] moveTabFromGroupToUngrouped: 無法保存排序', error);
             throw error;
@@ -2338,6 +2349,7 @@ async function moveTabFromGroupToUngrouped(listId, draggedTabUrl, sourceGroupId,
     await persistItemsOrder(listId, targetList.items);
     // 重新載入清單以更新 UI
     await fetchAllLists();
+    showToast('已重新排序', 'success');
   } catch (error) {
     console.error('[Drag] moveTabFromGroupToUngrouped: 無法保存排序', error);
     throw error;
@@ -4369,6 +4381,7 @@ async function togglePinForItem(listId, itemId, shouldPin) {
   // 保存變更
   await persistItemsOrder(listId, list.items);
   await fetchAllLists();
+  showToast('已重新排序', 'success');
 }
 
 /**
@@ -4832,6 +4845,30 @@ function showStatus(message, type = 'info') {
 }
 
 /**
+ * 提取驗證錯誤訊息（從 Mongoose 驗證錯誤中提取字段驗證訊息）
+ * @param {string} errorMessage - 原始錯誤訊息
+ * @returns {string} 提取後的錯誤訊息
+ */
+function extractValidationErrorMessage(errorMessage) {
+  if (!errorMessage || typeof errorMessage !== 'string') {
+    return errorMessage;
+  }
+  
+  // 如果錯誤訊息包含 "validation failed: customId:"，提取後面的部分
+  if (errorMessage.includes('validation failed') && errorMessage.includes('customId:')) {
+    const customIdIndex = errorMessage.indexOf('customId:');
+    if (customIdIndex !== -1) {
+      const extracted = errorMessage.substring(customIdIndex + 'customId:'.length).trim();
+      if (extracted) {
+        return extracted;
+      }
+    }
+  }
+  
+  return errorMessage;
+}
+
+/**
  * 顯示 Toast 通知
  * @param {string} message - 訊息內容
  * @param {string} type - 類型：'success' | 'error' | 'info'（不再使用 'loading'，只在成功時顯示）
@@ -5221,7 +5258,9 @@ async function publishListFor(listId, publishOptions, resultEl, button) {
     }
 
     if (!response.ok) {
-      const message = result?.error || responseText || '分享失敗';
+      let message = result?.error || responseText || '分享失敗';
+      message = extractValidationErrorMessage(message);
+      
       console.error('發布失敗:', {
         status: response.status,
         statusText: response.statusText,
@@ -5359,7 +5398,20 @@ function createCustomIdEditor(list) {
       message.className = 'custom-id-status success';
       renderShareInfo(statusElFor(list.id), list.sharedInfo);
     } catch (error) {
-      message.textContent = error instanceof Error ? error.message : '更新失敗';
+      let errorMessage = error instanceof Error ? error.message : '更新失敗';
+      
+      // 如果錯誤訊息包含 "validation failed: customId:"，提取後面的部分
+      if (errorMessage.includes('validation failed') && errorMessage.includes('customId:')) {
+        const customIdIndex = errorMessage.indexOf('customId:');
+        if (customIdIndex !== -1) {
+          const extracted = errorMessage.substring(customIdIndex + 'customId:'.length).trim();
+          if (extracted) {
+            errorMessage = extracted;
+          }
+        }
+      }
+      
+      message.textContent = errorMessage;
       message.className = 'custom-id-status error';
     } finally {
       button.disabled = false;
@@ -5470,7 +5522,9 @@ function showCustomIdEditor(list) {
       });
       const result = await response.json();
       if (!response.ok || !result.success) {
-        throw new Error(result?.error || '更新失敗');
+        let errorMessage = result?.error || '更新失敗';
+        errorMessage = extractValidationErrorMessage(errorMessage);
+        throw new Error(errorMessage);
       }
       list.sharedInfo.customId = value;
       const listIndex = allLists.findIndex((l) => l.id === list.id);
@@ -5501,7 +5555,9 @@ function showCustomIdEditor(list) {
       // 重新渲染清單以更新顯示
       await fetchAllLists();
     } catch (error) {
-      showToast(error instanceof Error ? error.message : '更新失敗', 'error');
+      let errorMessage = error instanceof Error ? error.message : '更新失敗';
+      errorMessage = extractValidationErrorMessage(errorMessage);
+      showToast(errorMessage, 'error');
       confirmBtn.disabled = false;
     }
   });

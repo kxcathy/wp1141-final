@@ -247,10 +247,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 如果提供了自訂 ID，檢查是否已存在
+    // 如果提供了自訂 ID，先驗證格式，再檢查是否已存在
     if (customId) {
+      const trimmedCustomId = customId.trim();
+      // 驗證自訂 ID 格式（只能包含字母、數字、連字號和底線）
+      const isValidFormat = /^[a-zA-Z0-9_-]+$/.test(trimmedCustomId);
+      if (!isValidFormat) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: '自訂 ID 只能包含字母、數字、連字號(-)和底線(_)',
+          } as CreateListResponse,
+          { status: 400 }
+        );
+      }
+      
       const existingList = await SharedListModel.findOne({
-        $or: [{ customId }, { randomId: customId }],
+        $or: [{ customId: trimmedCustomId }, { randomId: trimmedCustomId }],
       });
 
       if (existingList) {
@@ -322,13 +335,21 @@ export async function POST(request: NextRequest) {
     const shareUrl = `${appUrl}/pages/${randomId}`;
 
     // 建立新清單
+    // 只有在 customId 存在且不為空時才設置
+    const finalCustomId = (customId && typeof customId === 'string' && customId.trim().length > 0) 
+      ? customId.trim() 
+      : undefined;
     const listData: any = {
       randomId: randomId!,
-      customId: customId || undefined,
       url: shareUrl,
       name: listName,
       expireTime,
     };
+    
+    // 只有在有值時才設置 customId
+    if (finalCustomId) {
+      listData.customId = finalCustomId;
+    }
     
     // 優先設定最新結構（items）
     if (finalItems !== undefined) {
@@ -345,8 +366,19 @@ export async function POST(request: NextRequest) {
     }
     
     const newList = new SharedListModel(listData);
-
     const savedList = await newList.save();
+
+    // 回傳結果
+    return NextResponse.json({
+      success: true,
+      data: {
+        randomId: savedList.randomId,
+        customId: savedList.customId,
+        url: savedList.url,
+        name: savedList.name,
+        expireTime: savedList.expireTime,
+      },
+    } as CreateListResponse);
 
     // 回傳結果
     return NextResponse.json({
@@ -361,12 +393,6 @@ export async function POST(request: NextRequest) {
     } as CreateListResponse);
   } catch (error: any) {
     console.error('創建清單錯誤:', error);
-    console.error('錯誤詳情:', {
-      name: error?.name,
-      message: error?.message,
-      code: error?.code,
-      stack: error?.stack,
-    });
 
     // 處理 MongoDB 認證錯誤
     if (error?.message?.includes('authentication failed') || error?.message?.includes('bad auth')) {
@@ -403,9 +429,45 @@ export async function POST(request: NextRequest) {
     }
 
     // 處理 Mongoose 驗證錯誤
-    if (error.name === 'ValidationError' || error.message) {
-      // 如果是驗證錯誤，返回具體的錯誤訊息
-      const errorMessage = error.message || '驗證失敗';
+    // 檢查是否是驗證錯誤（無論是 ValidationError 還是包含驗證錯誤訊息）
+    const hasValidationFailed = error.message && error.message.includes('validation failed');
+    const isValidationError = error.name === 'ValidationError' || hasValidationFailed;
+    
+    if (isValidationError) {
+      // 提取字段驗證訊息
+      let errorMessage = '驗證失敗';
+      
+      // 優先從 error.errors 提取（Mongoose ValidationError 的標準格式）
+      if (error.errors && typeof error.errors === 'object') {
+        const firstError = Object.values(error.errors)[0] as any;
+        if (firstError?.message) {
+          errorMessage = firstError.message;
+        }
+      }
+      
+      // 如果沒有從 errors 提取到，嘗試從 error.message 提取
+      if (errorMessage === '驗證失敗' && error.message) {
+        // 使用最簡單直接的方法：找到 "customId: " 後面的所有內容
+        // 錯誤訊息格式： "SharedList validation failed: customId: 自訂 ID 只能包含字母、數字、連字號(-)和底線(_)"
+        const customIdIndex = error.message.indexOf('customId:');
+        
+        if (customIdIndex !== -1) {
+          // 找到 "customId:" 的位置，提取後面的內容（去掉冒號和空格）
+          const afterCustomId = error.message.substring(customIdIndex + 'customId:'.length).trim();
+          if (afterCustomId) {
+            errorMessage = afterCustomId;
+          }
+        } else {
+          // 如果沒有找到 "customId:"，嘗試提取最後一個 ": " 後面的內容
+          const lastColonSpaceIndex = error.message.lastIndexOf(': ');
+          if (lastColonSpaceIndex !== -1 && lastColonSpaceIndex < error.message.length - 2) {
+            errorMessage = error.message.substring(lastColonSpaceIndex + 2).trim();
+          } else {
+            errorMessage = error.message;
+          }
+        }
+      }
+      
       return NextResponse.json(
         {
           success: false,
