@@ -247,6 +247,25 @@
   margin-bottom: 8px;
 }
 
+.favicon {
+  width: 16px;
+  height: 16px;
+  margin-right: 8px;
+  flex-shrink: 0;
+  object-fit: contain;
+}
+
+.faviconPlaceholder {
+  width: 16px;
+  height: 16px;
+  margin-right: 8px;
+  flex-shrink: 0;
+  display: inline-block;
+  background: #e2e8f0;
+  border-radius: 2px;
+}
+
+/* 保留舊的 .index 樣式以備用（如果需要向後兼容） */
 .index {
   display: flex;
   align-items: center;

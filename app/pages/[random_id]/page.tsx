@@ -623,7 +623,25 @@ export default function ListViewPage() {
                     return (
                       <div key={`ungrouped-${unitIndex}-${tabIndex}`} className={styles.websiteItem}>
                         <div className={styles.websiteHeader}>
-                          <span className={styles.index}>{currentIndex}</span>
+                          {item.favIconUrl ? (
+                            <img 
+                              src={item.favIconUrl} 
+                              alt="" 
+                              className={styles.favicon}
+                              onError={(e) => {
+                                // 如果 favicon 載入失敗，隱藏圖片並顯示占位符
+                                e.currentTarget.style.display = 'none';
+                                const placeholder = e.currentTarget.nextElementSibling as HTMLElement;
+                                if (placeholder) {
+                                  placeholder.style.display = 'inline-block';
+                                }
+                              }}
+                            />
+                          ) : null}
+                          <span 
+                            className={styles.faviconPlaceholder}
+                            style={{ display: item.favIconUrl ? 'none' : 'inline-block' }}
+                          />
                           <h3 className={styles.websiteTitle}>{item.title}</h3>
                         </div>
                         <a
@@ -671,7 +689,25 @@ export default function ListViewPage() {
                           return (
                             <div key={`group-${group.id}-tab-${tabIndex}`} className={styles.websiteItem}>
                               <div className={styles.websiteHeader}>
-                                <span className={styles.index}>{currentIndex}</span>
+                                {item.favIconUrl ? (
+                                  <img 
+                                    src={item.favIconUrl} 
+                                    alt="" 
+                                    className={styles.favicon}
+                                    onError={(e) => {
+                                      // 如果 favicon 載入失敗，隱藏圖片並顯示占位符
+                                      e.currentTarget.style.display = 'none';
+                                      const placeholder = e.currentTarget.nextElementSibling as HTMLElement;
+                                      if (placeholder) {
+                                        placeholder.style.display = 'inline-block';
+                                      }
+                                    }}
+                                  />
+                                ) : null}
+                                <span 
+                                  className={styles.faviconPlaceholder}
+                                  style={{ display: item.favIconUrl ? 'none' : 'inline-block' }}
+                                />
                                 <h3 className={styles.websiteTitle}>{item.title}</h3>
                               </div>
                               <a
