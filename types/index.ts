@@ -4,6 +4,7 @@ export interface WebsiteItem {
   url: string;
   note?: string; // 備註（可選）
   pinned?: boolean; // 分頁是否釘選
+  favIconUrl?: string; // 網站圖示 URL（可選）
 }
 
 // 統一的清單項目類型（新結構）

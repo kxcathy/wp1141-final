@@ -4599,32 +4599,100 @@ async function updateSharedList(listId, resultEl, button) {
     return;
   }
 
-  // 準備新結構的資料（groups + ungroupedTabs）
-  const groups = (list.groups || []).map((group) => ({
-    id: group.id,
-    name: group.name || '未命名群組',
-    color: group.color || 'grey',
-    tabs: (group.tabs || [])
+  // 準備資料（優先使用新的 items 結構）
+  let items = [];
+  let groups = [];
+  let ungroupedTabs = [];
+  let totalTabCount = 0;
+
+  // 優先使用新的 items 結構
+  if (list.items && Array.isArray(list.items)) {
+    items = list.items
+      .map((item) => {
+        if (item.type === 'group') {
+          // 群組：過濾掉空群組
+          const filteredTabs = (item.tabs || [])
+            .filter((tab) => tab.url) // 只包含有 URL 的分頁
+            .map((tab) => ({
+              title: tab.title || '未命名分頁',
+              url: tab.url,
+              note: tab.note || '',
+              favIconUrl: tab.favIconUrl || undefined,
+            }));
+          
+          if (filteredTabs.length === 0) {
+            return null; // 過濾掉空群組
+          }
+          
+          return {
+            type: 'group',
+            id: item.id,
+            name: item.name || '未命名群組',
+            color: item.color || 'grey',
+            pinned: Boolean(item.pinned),
+            tabs: filteredTabs,
+          };
+        } else if (item.type === 'ungroup') {
+          // 未分組分頁（每個 ungroup item 只有一個 tab）
+          const tab = item.tabs?.[0];
+          if (!tab || !tab.url) {
+            return null; // 過濾掉沒有 URL 的分頁
+          }
+          
+          return {
+            type: 'ungroup',
+            id: item.id,
+            pinned: Boolean(item.pinned),
+            tabs: [{
+              title: tab.title || '未命名分頁',
+              url: tab.url,
+              note: tab.note || '',
+              favIconUrl: tab.favIconUrl || undefined,
+            }],
+          };
+        }
+        return null;
+      })
+      .filter((item) => item !== null); // 過濾掉 null
+    
+    // 計算總分頁數
+    items.forEach((item) => {
+      if (item.type === 'group') {
+        totalTabCount += item.tabs.length;
+      } else if (item.type === 'ungroup') {
+        totalTabCount += 1;
+      }
+    });
+  } else {
+    // 向後兼容：使用舊結構
+    groups = (list.groups || []).map((group) => ({
+      id: group.id,
+      name: group.name || '未命名群組',
+      color: group.color || 'grey',
+      tabs: (group.tabs || [])
+        .filter((tab) => tab.url) // 只包含有 URL 的分頁
+        .map((tab) => ({
+          title: tab.title || '未命名分頁',
+          url: tab.url,
+          note: tab.note || '',
+          favIconUrl: tab.favIconUrl || undefined,
+        })),
+      pinned: Boolean(group.pinned),
+      _insertAfterUngroupedIndex: group._insertAfterUngroupedIndex,
+    }));
+
+    ungroupedTabs = (list.ungroupedTabs || [])
       .filter((tab) => tab.url) // 只包含有 URL 的分頁
       .map((tab) => ({
         title: tab.title || '未命名分頁',
         url: tab.url,
         note: tab.note || '',
-      })),
-    pinned: Boolean(group.pinned),
-    _insertAfterUngroupedIndex: group._insertAfterUngroupedIndex,
-  }));
+        favIconUrl: tab.favIconUrl || undefined,
+      }));
 
-  const ungroupedTabs = (list.ungroupedTabs || [])
-    .filter((tab) => tab.url) // 只包含有 URL 的分頁
-    .map((tab) => ({
-      title: tab.title || '未命名分頁',
-      url: tab.url,
-      note: tab.note || '',
-    }));
-
-  // 計算總分頁數
-  const totalTabCount = ungroupedTabs.length + groups.reduce((sum, g) => sum + g.tabs.length, 0);
+    // 計算總分頁數
+    totalTabCount = ungroupedTabs.length + groups.reduce((sum, g) => sum + g.tabs.length, 0);
+  }
 
   if (totalTabCount === 0) {
     setShareStatusEl(resultEl, '清單內沒有有效的分頁', true);
@@ -4635,14 +4703,24 @@ async function updateSharedList(listId, resultEl, button) {
   // 不顯示 loading toast，等待成功或失敗訊息
 
   try {
+    // 構建 payload，優先使用新的 items 結構
+    const payload = {
+      name: list.name || '分享清單',
+    };
+    
+    // 優先使用新的 items 結構
+    if (items.length > 0) {
+      payload.items = items;
+    } else {
+      // 向後兼容：使用舊結構
+      payload.groups = groups;
+      payload.ungroupedTabs = ungroupedTabs;
+    }
+    
     const response = await fetch(`${getShareApiUrl()}/${list.sharedInfo.randomId}/update`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ 
-        groups, 
-        ungroupedTabs, 
-        name: list.name || '分享清單' 
-      }),
+      body: JSON.stringify(payload),
     });
 
     const result = await response.json();
@@ -4986,38 +5064,106 @@ async function publishListFor(listId, publishOptions, resultEl, button) {
     return;
   }
 
-  // 準備新結構的資料（groups + ungroupedTabs）
-  const groups = (list.groups || [])
-    .filter((group) => group.id) // 只包含有 id 的群組
-    .map((group) => {
-      const filteredTabs = (group.tabs || [])
+  // 準備資料（優先使用新的 items 結構）
+  let items = [];
+  let groups = [];
+  let ungroupedTabs = [];
+  let totalTabCount = 0;
+
+  // 優先使用新的 items 結構
+  if (list.items && Array.isArray(list.items)) {
+    items = list.items
+      .map((item) => {
+        if (item.type === 'group') {
+          // 群組：過濾掉空群組
+          const filteredTabs = (item.tabs || [])
+            .filter((tab) => tab.url) // 只包含有 URL 的分頁
+            .map((tab) => ({
+              title: tab.title || '未命名分頁',
+              url: tab.url,
+              note: tab.note || '',
+              favIconUrl: tab.favIconUrl || undefined,
+            }));
+          
+          if (filteredTabs.length === 0) {
+            return null; // 過濾掉空群組
+          }
+          
+          return {
+            type: 'group',
+            id: item.id,
+            name: item.name || '未命名群組',
+            color: item.color || 'grey',
+            pinned: Boolean(item.pinned),
+            tabs: filteredTabs,
+          };
+        } else if (item.type === 'ungroup') {
+          // 未分組分頁（每個 ungroup item 只有一個 tab）
+          const tab = item.tabs?.[0];
+          if (!tab || !tab.url) {
+            return null; // 過濾掉沒有 URL 的分頁
+          }
+          
+          return {
+            type: 'ungroup',
+            id: item.id,
+            pinned: Boolean(item.pinned),
+            tabs: [{
+              title: tab.title || '未命名分頁',
+              url: tab.url,
+              note: tab.note || '',
+              favIconUrl: tab.favIconUrl || undefined,
+            }],
+          };
+        }
+        return null;
+      })
+      .filter((item) => item !== null); // 過濾掉 null
+    
+    // 計算總分頁數
+    items.forEach((item) => {
+      if (item.type === 'group') {
+        totalTabCount += item.tabs.length;
+      } else if (item.type === 'ungroup') {
+        totalTabCount += 1;
+      }
+    });
+  } else {
+    // 向後兼容：使用舊結構
+    groups = (list.groups || [])
+      .filter((group) => group.id) // 只包含有 id 的群組
+      .map((group) => {
+        const filteredTabs = (group.tabs || [])
+          .filter((tab) => tab.url) // 只包含有 URL 的分頁
+          .map((tab) => ({
+            title: tab.title || '未命名分頁',
+            url: tab.url,
+            note: tab.note || '',
+            favIconUrl: tab.favIconUrl || undefined,
+          }));
+        
+        return {
+          id: group.id,
+          name: group.name || '未命名群組',
+          color: group.color || 'grey',
+          tabs: filteredTabs,
+          pinned: Boolean(group.pinned),
+        };
+      })
+      .filter((group) => group.tabs.length > 0); // 過濾掉空群組
+
+    ungroupedTabs = (list.ungroupedTabs || [])
       .filter((tab) => tab.url) // 只包含有 URL 的分頁
       .map((tab) => ({
         title: tab.title || '未命名分頁',
         url: tab.url,
         note: tab.note || '',
-        }));
-      
-      return {
-        id: group.id,
-        name: group.name || '未命名群組',
-        color: group.color || 'grey',
-        tabs: filteredTabs,
-    pinned: Boolean(group.pinned),
-      };
-    })
-    .filter((group) => group.tabs.length > 0); // 過濾掉空群組
+        favIconUrl: tab.favIconUrl || undefined,
+      }));
 
-  const ungroupedTabs = (list.ungroupedTabs || [])
-    .filter((tab) => tab.url) // 只包含有 URL 的分頁
-    .map((tab) => ({
-      title: tab.title || '未命名分頁',
-      url: tab.url,
-      note: tab.note || '',
-    }));
-
-  // 計算總分頁數
-  const totalTabCount = ungroupedTabs.length + groups.reduce((sum, g) => sum + g.tabs.length, 0);
+    // 計算總分頁數
+    totalTabCount = ungroupedTabs.length + groups.reduce((sum, g) => sum + g.tabs.length, 0);
+  }
 
   if (totalTabCount === 0) {
     setShareStatusEl(resultEl, '清單內沒有有效的分頁', true);
@@ -5029,14 +5175,19 @@ async function publishListFor(listId, publishOptions, resultEl, button) {
   // 不顯示 loading toast，等待成功或失敗訊息
 
   try {
-    // 構建 payload，確保格式正確
-    // API 要求至少有一個非空陣列（groups 或 ungroupedTabs）
-    // 我們已經確保 totalTabCount > 0，所以至少有一個非空陣列
+    // 構建 payload，優先使用新的 items 結構
     const payload = {
       name: list.name || '分享清單',
-      groups: groups.length > 0 ? groups : [],
-      ungroupedTabs: ungroupedTabs.length > 0 ? ungroupedTabs : [],
     };
+    
+    // 優先使用新的 items 結構
+    if (items.length > 0) {
+      payload.items = items;
+    } else {
+      // 向後兼容：使用舊結構
+      payload.groups = groups.length > 0 ? groups : [];
+      payload.ungroupedTabs = ungroupedTabs.length > 0 ? ungroupedTabs : [];
+    }
 
     // 添加自訂 ID（如果有）
     if (publishOptions?.customId) {

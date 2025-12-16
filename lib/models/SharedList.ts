@@ -34,6 +34,11 @@ const WebsiteItemSchema = new Schema<WebsiteItem>({
     maxlength: [500, '備註長度不可超過 500 個字元'],
     default: '',
   },
+  favIconUrl: {
+    type: String,
+    required: false,
+    trim: true,
+  },
 }, { _id: false });
 
 // 定義 TabGroup Schema

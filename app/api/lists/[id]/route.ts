@@ -69,17 +69,30 @@ export async function GET(
       updatedAt: list.updatedAt,
     };
 
-    // 優先回傳新結構
-    if ((list.groups && Array.isArray(list.groups) && list.groups.length > 0) ||
-        (list.ungroupedTabs && Array.isArray(list.ungroupedTabs) && list.ungroupedTabs.length > 0)) {
+    // 優先回傳最新結構（items）
+    if (list.items && Array.isArray(list.items) && list.items.length > 0) {
+      responseData.items = list.items;
+      // 同時回傳舊結構（如果存在），以便前端向後相容或除錯
+      if (list.groups && Array.isArray(list.groups) && list.groups.length > 0) {
+        responseData.groups = list.groups;
+      }
+      if (list.ungroupedTabs && Array.isArray(list.ungroupedTabs) && list.ungroupedTabs.length > 0) {
+        responseData.ungroupedTabs = list.ungroupedTabs;
+      }
+      if (list.websiteList && Array.isArray(list.websiteList) && list.websiteList.length > 0) {
+        responseData.websiteList = list.websiteList;
+      }
+    } else if ((list.groups && Array.isArray(list.groups) && list.groups.length > 0) ||
+               (list.ungroupedTabs && Array.isArray(list.ungroupedTabs) && list.ungroupedTabs.length > 0)) {
+      // 使用舊結構（groups + ungroupedTabs）
       responseData.groups = list.groups || [];
       responseData.ungroupedTabs = list.ungroupedTabs || [];
-      // 如果也有舊結構，也一併回傳（向後相容）
+      // 如果也有更舊結構，也一併回傳（向後相容）
       if (list.websiteList && Array.isArray(list.websiteList) && list.websiteList.length > 0) {
         responseData.websiteList = list.websiteList;
       }
     } else if (list.websiteList && Array.isArray(list.websiteList) && list.websiteList.length > 0) {
-      // 只有舊結構，回傳舊結構
+      // 只有更舊結構，回傳 websiteList
       responseData.websiteList = list.websiteList;
     }
 
