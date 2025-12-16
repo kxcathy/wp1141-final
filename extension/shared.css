@@ -638,7 +638,7 @@ button:disabled {
   gap: 8px;
   flex-wrap: wrap;
   margin-left: auto;
-  padding-right: 17px;
+  padding-right: 18px;
 }
 
 /* 清單操作按鈕統一樣式（參考群組按鈕設計） */

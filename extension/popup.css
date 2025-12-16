@@ -9,6 +9,25 @@ body[data-view="popup"] {
   flex-direction: column;
 }
 
+/* 在 popup 中隱藏「新增分頁」和「分享清單」按鈕 */
+body[data-view="popup"] .add-entry-wrapper {
+  display: none;
+}
+
+body[data-view="popup"] .share-controls-wrapper {
+  display: none;
+}
+
+/* 在 popup 中隱藏「刪除清單」和「刪除分頁」按鈕 */
+body[data-view="popup"] .list-delete-button {
+  display: none;
+}
+
+/* 只隱藏分頁的刪除按鈕，保留群組的刪除按鈕 */
+body[data-view="popup"] .tabs-container .delete-button {
+  display: none;
+}
+
 #openFullPageButton {
   width: 100%;
   margin-bottom: 12px;
@@ -49,6 +68,63 @@ body {
   overflow-x: hidden;
   display: flex;
   flex-direction: column;
+}
+
+body[data-view="popup"] header {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 4px;
+  margin-bottom: 16px;
+}
+
+body[data-view="popup"] .header-buttons {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  align-items: stretch;
+}
+
+body[data-view="popup"] .header-buttons > button {
+  flex: 1 1 0 !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  width: 0 !important;
+  box-sizing: border-box;
+}
+
+body[data-view="popup"] #openFullPageButton {
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  padding: 8px 12px;
+  font-weight: 600;
+  color: #0f172a;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+  height: 36px;
+  margin-bottom: 0 !important;
+}
+
+body[data-view="popup"] #openFullPageButton:hover {
+  background: #f1f5f9;
+}
+
+body[data-view="popup"] #openFullPageButton:active {
+  background: #e2e8f0;
+}
+
+body[data-view="popup"] #captureButton {
+  border-radius: 8px;
+  padding: 8px 12px;
+  height: 36px;
+  font-weight: 600;
+}
+
+body[data-view="popup"] h1 {
+  font-size: 1.5rem;
+  margin: 0;
+  font-weight: 700;
 }
 
 header {
@@ -104,6 +180,17 @@ button:disabled {
   margin: 8px 0;
   font-size: 0.85rem;
   color: #475569;
+}
+
+body[data-view="popup"] #tabList {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  margin-top: 0;
 }
 
 #tabList {

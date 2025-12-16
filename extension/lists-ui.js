@@ -5873,6 +5873,10 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
   toggleButton.className = 'group-collapse-button';
   toggleButton.setAttribute('aria-label', '收合/展開群組');
   const groupKey = `${listId}-${group.id}`;
+  // 在 popup 中，所有群組預設收起
+  if (!isPageView && !collapsedGroups.has(groupKey)) {
+    collapsedGroups.add(groupKey);
+  }
   const isCollapsed = collapsedGroups.has(groupKey);
   toggleButton.textContent = isCollapsed ? '▶' : '▼';
   toggleButton.title = isCollapsed ? '展開群組' : '收合群組';
@@ -9180,6 +9184,11 @@ function renderAllLists() {
     listSection.dataset.listId = list.id; // 添加 data-list-id 以便滾動定位
     if (isStashList(list)) {
       listSection.classList.add('stash-list'); // 添加特殊 class 以便樣式區分
+    }
+    
+    // 在 popup 中，所有清單預設收起
+    if (!isPageView && !collapsedLists.has(list.id)) {
+      collapsedLists.add(list.id);
     }
     
     const nameContainer = createEditableListName(list.id, list.name, isCurrentList);

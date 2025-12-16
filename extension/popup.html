@@ -7,13 +7,13 @@
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body data-view="popup">
-    <button id="openFullPageButton" class="goto-page-button" type="button">前往完整頁面</button>
     <header>
       <h1>Tab Organizer</h1>
-      <button id="captureButton" type="button">建立新清單</button>
+      <div class="header-buttons">
+        <button id="openFullPageButton" class="goto-page-button" type="button">前往完整頁面</button>
+        <button id="captureButton" type="button">建立新清單</button>
+      </div>
     </header>
-    <section id="status" aria-live="polite"></section>
-    <div id="toast-container" aria-live="polite" aria-atomic="true"></div>
     <section>
       <ul id="tabList" aria-live="polite"></ul>
     </section>
