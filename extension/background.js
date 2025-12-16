@@ -393,16 +393,36 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
         stashList.items = [];
       }
       
+      // 嘗試獲取連結的 favicon
+      // 方法1：嘗試查找是否有打開該 URL 的 tab
+      let favIconUrl = undefined;
+      try {
+        const tabs = await chrome.tabs.query({ url: linkUrl });
+        if (tabs && tabs.length > 0 && tabs[0].favIconUrl) {
+          favIconUrl = tabs[0].favIconUrl;
+        } else if (tab && tab.id) {
+          // 方法2：如果沒有找到該 URL 的 tab，嘗試使用當前頁面的 favicon
+          const currentTab = await chrome.tabs.get(tab.id);
+          if (currentTab && currentTab.favIconUrl) {
+            favIconUrl = currentTab.favIconUrl;
+          }
+        }
+      } catch (e) {
+        // 如果無法獲取 favicon，忽略錯誤
+        console.log('無法獲取 favicon:', e);
+      }
+
       // 檢查是否已存在相同 URL（在 items 陣列中查找 ungroup 類型的 item）
       const existingItemIndex = stashList.items.findIndex(
         (item) => item.type === 'ungroup' && item.tabs && item.tabs.length > 0 && item.tabs[0].url === linkUrl
       );
       
       if (existingItemIndex !== -1) {
-        // 如果已存在，更新標題（使用新的標題邏輯）
+        // 如果已存在，更新標題和 favIconUrl（使用新的標題邏輯）
         const existingItem = stashList.items[existingItemIndex];
         if (existingItem.tabs && existingItem.tabs.length > 0) {
           existingItem.tabs[0].title = title || existingItem.tabs[0].title;
+          existingItem.tabs[0].favIconUrl = favIconUrl || existingItem.tabs[0].favIconUrl || undefined;
         }
         await saveState();
         await updateStashBadge();
@@ -419,7 +439,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
           title: title,
           url: linkUrl,
           pinned: false,
-          note: ''
+          note: '',
+          favIconUrl: favIconUrl
         }]
       };
 
@@ -2428,10 +2449,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       );
       
       if (existingItemIndex !== -1) {
-        // 如果已存在，更新標題（可能標題有變化）
+        // 如果已存在，更新標題和 favIconUrl（可能標題或 favicon 有變化）
         const existingItem = stashList.items[existingItemIndex];
         if (existingItem.tabs && existingItem.tabs.length > 0) {
           existingItem.tabs[0].title = tab.title || existingItem.tabs[0].title;
+          existingItem.tabs[0].favIconUrl = tab.favIconUrl || existingItem.tabs[0].favIconUrl || undefined;
         }
         saveState()
           .then(async () => {
@@ -2460,7 +2482,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           title: tab.title || '未命名分頁',
           url: tab.url,
           pinned: false,
-          note: ''
+          note: '',
+          favIconUrl: tab.favIconUrl || undefined
         }]
       };
 

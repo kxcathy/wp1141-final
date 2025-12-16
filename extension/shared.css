@@ -152,6 +152,18 @@ button:disabled {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  position: relative;
+}
+
+.list-name-container::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2px;
+  height: 20px;
+  background-color: #64748b;
 }
 
 .add-entry-wrapper {
@@ -626,26 +638,48 @@ button:disabled {
   gap: 8px;
   flex-wrap: wrap;
   margin-left: auto;
+  padding-right: 17px;
 }
 
-.list-delete-button {
-  border: 1px solid #fecaca;
-  background: #fee2e2;
-  color: #b91c1c;
-  padding: 6px 10px;
-  border-radius: 6px;
+/* 清單操作按鈕統一樣式（參考群組按鈕設計） */
+.list-action-button {
+  background: transparent;
+  color: #64748b;
+  padding: 0;
   cursor: pointer;
-  font-weight: 600;
-  transition: background 0.2s, border-color 0.2s;
+  font-size: 0.9rem;
+  line-height: 1.2;
+  flex-shrink: 0;
+  transition: color 0.2s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
 }
 
+.list-action-button svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+
+.list-action-button:hover {
+  color: #3b82f6;
+}
+
+.list-action-button:active {
+  color: #2563eb;
+}
+
+/* 刪除清單按鈕特殊樣式（hover 時變紅色） */
 .list-delete-button:hover {
-  background: #fecaca;
-  border-color: #fca5a5;
+  color: #dc2626;
 }
 
 .list-delete-button:active {
-  background: #fca5a5;
+  color: #b91c1c;
 }
 
 .collapse-button {
@@ -711,8 +745,8 @@ button:disabled {
 
 /* 未分組分頁的容器添加左右 padding，讓內容與群組內分頁對齊 */
 .tabs-container.ungrouped-tabs {
-  padding-left: 12px;
-  padding-right: 12px;
+  padding-left: 14px;
+  padding-right: 14px;
 }
 
 .tabs-container li {
@@ -1146,35 +1180,11 @@ button:disabled {
   position: relative;
   display: inline-flex;
   align-items: center;
-  font-size: 0.9rem;
-}
-
-.open-list-main {
-  border: none;
-  background: #1d4ed8;
-  color: #fff;
-  padding: 6px 12px;
-  border-radius: 6px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-
-.open-list-main-label {
-  font-weight: 600;
-}
-
-.open-list-mode-display {
-  font-size: 0.9rem;
-  opacity: 0.9;
+  flex-shrink: 0;
 }
 
 .open-list-options {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
+  position: fixed;
   background: #fff;
   border: 1px solid #cbd5e1;
   border-radius: 8px;
@@ -1183,7 +1193,8 @@ button:disabled {
   flex-direction: column;
   gap: 4px;
   padding: 6px 0;
-  z-index: 10;
+  z-index: 1000;
+  min-width: 120px;
 }
 
 .open-list-options.is-open {
@@ -1196,9 +1207,10 @@ button:disabled {
   padding: 6px 12px;
   text-align: left;
   cursor: pointer;
-  width: 100%;
-  font-weight: 600;
+  font-size: 0.9rem;
   color: #0f172a;
+  transition: background 0.2s;
+  font-weight: 600;
 }
 
 .open-list-option:hover {
@@ -1207,7 +1219,6 @@ button:disabled {
 
 .open-list-option[data-active="true"] {
   font-weight: 600;
-  color: #1d4ed8;
 }
 
 .open-group-control {

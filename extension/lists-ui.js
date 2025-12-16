@@ -244,36 +244,36 @@ function getAllTabsFromList(list) {
     });
   } else {
     // 向後兼容：使用舊結構
-    // 1. 未分組分頁
-    const ungroupedTabs = list.ungroupedTabs || [];
-    ungroupedTabs.forEach((tab, index) => {
+  // 1. 未分組分頁
+  const ungroupedTabs = list.ungroupedTabs || [];
+  ungroupedTabs.forEach((tab, index) => {
+    tabs.push({
+      tab,
+      location: {
+        locationType: 'ungrouped',
+        groupId: null,
+        groupIndex: null,
+        tabIndex: index
+      }
+    });
+  });
+  
+  // 2. 群組內分頁
+  const groups = list.groups || [];
+  groups.forEach((group, groupIndex) => {
+    const groupTabs = group.tabs || [];
+    groupTabs.forEach((tab, tabIndex) => {
       tabs.push({
         tab,
         location: {
-          locationType: 'ungrouped',
-          groupId: null,
-          groupIndex: null,
-          tabIndex: index
+          locationType: 'group',
+          groupId: group.id,
+          groupIndex: groupIndex,
+          tabIndex: tabIndex
         }
       });
     });
-    
-    // 2. 群組內分頁
-    const groups = list.groups || [];
-    groups.forEach((group, groupIndex) => {
-      const groupTabs = group.tabs || [];
-      groupTabs.forEach((tab, tabIndex) => {
-        tabs.push({
-          tab,
-          location: {
-            locationType: 'group',
-            groupId: group.id,
-            groupIndex: groupIndex,
-            tabIndex: tabIndex
-          }
-        });
-      });
-    });
+  });
   }
   
   return tabs;
@@ -337,9 +337,9 @@ function findDuplicateTabs(targetListId) {
               }
             } else if (otherList.groups && otherLocation.groupIndex !== null) {
               // 向後兼容：使用舊結構
-              const group = otherList.groups[otherLocation.groupIndex];
-              if (group) {
-                groupName = group.name || '未命名群組';
+            const group = otherList.groups[otherLocation.groupIndex];
+            if (group) {
+              groupName = group.name || '未命名群組';
               }
             }
           }
@@ -368,9 +368,9 @@ function findDuplicateTabs(targetListId) {
           }
         } else if (targetList.groups && targetLocation.groupIndex !== null) {
           // 向後兼容：使用舊結構
-          const group = targetList.groups[targetLocation.groupIndex];
-          if (group) {
-            targetGroupName = group.name || '未命名群組';
+        const group = targetList.groups[targetLocation.groupIndex];
+        if (group) {
+          targetGroupName = group.name || '未命名群組';
           }
         }
       }
@@ -1121,12 +1121,12 @@ function updatePlaceholderPosition(targetElement, insertPosition) {
   if (insertBeforeElement) {
     // 確保 insertBeforeElement 是 targetParent 的子節點
     if (targetParent.contains(insertBeforeElement) && insertBeforeElement.parentNode === targetParent) {
-      targetParent.insertBefore(placeholder, insertBeforeElement);
-    } else {
+    targetParent.insertBefore(placeholder, insertBeforeElement);
+  } else {
       // 如果 insertBeforeElement 不在 targetParent 中，插入到最後
       console.warn('[Drag] insertBeforeElement 不在 targetParent 中，插入到最後');
-      targetParent.appendChild(placeholder);
-    }
+    targetParent.appendChild(placeholder);
+  }
   } else {
     targetParent.appendChild(placeholder);
   }
@@ -3115,7 +3115,7 @@ function createPlaceholder() {
     inner.style.minHeight = `${minVisibleHeight}px`;
     inner.style.height = `${minVisibleHeight}px`;
   }
-
+  
   return placeholder;
 }
 
@@ -4666,31 +4666,31 @@ async function updateSharedList(listId, resultEl, button) {
   } else {
     // 向後兼容：使用舊結構
     groups = (list.groups || []).map((group) => ({
-      id: group.id,
-      name: group.name || '未命名群組',
-      color: group.color || 'grey',
-      tabs: (group.tabs || [])
-        .filter((tab) => tab.url) // 只包含有 URL 的分頁
-        .map((tab) => ({
-          title: tab.title || '未命名分頁',
-          url: tab.url,
-          note: tab.note || '',
-          favIconUrl: tab.favIconUrl || undefined,
-        })),
-      pinned: Boolean(group.pinned),
-      _insertAfterUngroupedIndex: group._insertAfterUngroupedIndex,
-    }));
-
-    ungroupedTabs = (list.ungroupedTabs || [])
+    id: group.id,
+    name: group.name || '未命名群組',
+    color: group.color || 'grey',
+    tabs: (group.tabs || [])
       .filter((tab) => tab.url) // 只包含有 URL 的分頁
       .map((tab) => ({
         title: tab.title || '未命名分頁',
         url: tab.url,
         note: tab.note || '',
-        favIconUrl: tab.favIconUrl || undefined,
-      }));
+          favIconUrl: tab.favIconUrl || undefined,
+      })),
+    pinned: Boolean(group.pinned),
+    _insertAfterUngroupedIndex: group._insertAfterUngroupedIndex,
+  }));
 
-    // 計算總分頁數
+    ungroupedTabs = (list.ungroupedTabs || [])
+    .filter((tab) => tab.url) // 只包含有 URL 的分頁
+    .map((tab) => ({
+      title: tab.title || '未命名分頁',
+      url: tab.url,
+      note: tab.note || '',
+        favIconUrl: tab.favIconUrl || undefined,
+    }));
+
+  // 計算總分頁數
     totalTabCount = ungroupedTabs.length + groups.reduce((sum, g) => sum + g.tabs.length, 0);
   }
 
@@ -4790,7 +4790,9 @@ function createSVGIcon(svgPath, fillColor = 'currentColor') {
     'public/add.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M440-440H200v-80h240v-240h80v240h240v80H520v240h-80v-240Z"/></svg>',
     'public/manager.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M160-240v-480 480Zm0 80q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h240l80 80h320q33 0 56.5 23.5T880-640v132q-19-8-39.5-10.5t-40.5.5v-122H447l-80-80H160v480h324l-4 4v76H160Zm400 80v-123l221-220q9-9 20-13t22-4q12 0 23 4.5t20 13.5l37 37q8 9 12.5 20t4.5 22q0 11-4 22.5T903-300L683-80H560Zm300-263-37-37 37 37ZM620-140h38l121-122-18-19-19-18-122 121v38Zm141-141-19-18 37 37-18-19Z"/></svg>',
     'public/color.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M346-140 100-386q-10-10-15-22t-5-25q0-13 5-25t15-22l230-229-106-106 62-65 400 400q10 10 14.5 22t4.5 25q0 13-4.5 25T686-386L440-140q-10 10-22 15t-25 5q-13 0-25-5t-22-15Zm47-506L179-432h428L393-646Zm399 526q-36 0-61-25.5T706-208q0-27 13.5-51t30.5-47l42-54 44 54q16 23 30 47t14 51q0 37-26 62.5T792-120Z"/></svg>',
-    'public/open.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h280v80H200v560h560v-280h80v280q0 33-23.5 56.5T760-120H200Zm188-212-56-56 372-372H560v-80h280v280h-80v-144L388-332Z"/></svg>'
+    'public/open.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h280v80H200v560h560v-280h80v280q0 33-23.5 56.5T760-120H200Zm188-212-56-56 372-372H560v-80h280v280h-80v-144L388-332Z"/></svg>',
+    'public/delete_duplicate.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="m840-234-80-80v-326H560v-200H320v86l-80-80v-6q0-33 23.5-56.5T320-920h280l240 240v446Zm-520-46h248L320-528v248ZM820-28 648-200H320q-33 0-56.5-23.5T240-280v-328L28-820l56-56L876-84l-56 56ZM540-577Zm-96 173ZM160-40q-33 0-56.5-23.5T80-120v-520h80v520h480v80H160Z"/></svg>',
+    'public/merge.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="m256-120-56-56 193-194q23-23 35-52t12-61v-204l-64 63-56-56 160-160 160 160-56 56-64-63v204q0 32 12 61t35 52l193 194-56 56-224-224-224 224Z"/></svg>'
   };
 
   const svgText = svgMap[svgPath];
@@ -5131,37 +5133,37 @@ async function publishListFor(listId, publishOptions, resultEl, button) {
   } else {
     // 向後兼容：使用舊結構
     groups = (list.groups || [])
-      .filter((group) => group.id) // 只包含有 id 的群組
-      .map((group) => {
-        const filteredTabs = (group.tabs || [])
-          .filter((tab) => tab.url) // 只包含有 URL 的分頁
-          .map((tab) => ({
-            title: tab.title || '未命名分頁',
-            url: tab.url,
-            note: tab.note || '',
-            favIconUrl: tab.favIconUrl || undefined,
-          }));
-        
-        return {
-          id: group.id,
-          name: group.name || '未命名群組',
-          color: group.color || 'grey',
-          tabs: filteredTabs,
-          pinned: Boolean(group.pinned),
-        };
-      })
-      .filter((group) => group.tabs.length > 0); // 過濾掉空群組
-
-    ungroupedTabs = (list.ungroupedTabs || [])
+    .filter((group) => group.id) // 只包含有 id 的群組
+    .map((group) => {
+      const filteredTabs = (group.tabs || [])
       .filter((tab) => tab.url) // 只包含有 URL 的分頁
       .map((tab) => ({
         title: tab.title || '未命名分頁',
         url: tab.url,
         note: tab.note || '',
-        favIconUrl: tab.favIconUrl || undefined,
-      }));
+            favIconUrl: tab.favIconUrl || undefined,
+        }));
+      
+      return {
+        id: group.id,
+        name: group.name || '未命名群組',
+        color: group.color || 'grey',
+        tabs: filteredTabs,
+    pinned: Boolean(group.pinned),
+      };
+    })
+    .filter((group) => group.tabs.length > 0); // 過濾掉空群組
 
-    // 計算總分頁數
+    ungroupedTabs = (list.ungroupedTabs || [])
+    .filter((tab) => tab.url) // 只包含有 URL 的分頁
+    .map((tab) => ({
+      title: tab.title || '未命名分頁',
+      url: tab.url,
+      note: tab.note || '',
+        favIconUrl: tab.favIconUrl || undefined,
+    }));
+
+  // 計算總分頁數
     totalTabCount = ungroupedTabs.length + groups.reduce((sum, g) => sum + g.tabs.length, 0);
   }
 
@@ -6023,17 +6025,17 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
         }
       } else {
         // 如果群組有分頁，顯示確認提示
-        showConfirmToast(
-          `確定要刪除群組「${groupName}」？\n此操作將移除群組內所有分頁資料。`,
-          async () => {
-            try {
-              await deleteGroup(listId, group.id);
-            } catch (error) {
-              console.error('刪除群組失敗:', error);
-              showStatus('無法刪除群組', 'error');
-            }
+      showConfirmToast(
+        `確定要刪除群組「${groupName}」？\n此操作將移除群組內所有分頁資料。`,
+        async () => {
+          try {
+            await deleteGroup(listId, group.id);
+          } catch (error) {
+            console.error('刪除群組失敗:', error);
+            showStatus('無法刪除群組', 'error');
           }
-        );
+        }
+      );
       }
     });
     groupHeader.appendChild(deleteButton);
@@ -7293,8 +7295,16 @@ function createDeleteListButton(list, listSection) {
   
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'list-delete-button';
-  button.textContent = '刪除清單';
+  button.className = 'list-action-button list-delete-button';
+  button.title = '刪除清單';
+  button.setAttribute('aria-label', '刪除清單');
+  
+  // 使用 SVG icon
+  const deleteIcon = createSVGIcon('public/delete.svg');
+  if (deleteIcon) {
+    button.appendChild(deleteIcon);
+  }
+  
   button.addEventListener('click', (event) => {
     event.stopPropagation();
     showDeleteConfirmation(listSection, list.id);
@@ -7625,16 +7635,18 @@ function createOpenListControl(list) {
   container.className = 'open-list-control';
   let currentMode = 'new';
 
+  // 創建按鈕（參考開啟群組按鈕的設計）
   const openButton = document.createElement('button');
   openButton.type = 'button';
-  openButton.className = 'open-list-main';
+  openButton.className = 'list-action-button list-open-button';
+  openButton.title = '開啟清單';
+  openButton.setAttribute('aria-label', '開啟清單');
 
-  const label = document.createElement('span');
-  label.className = 'open-list-main-label';
-  label.textContent = '開啟清單';
-
-  const modeDisplay = document.createElement('span');
-  modeDisplay.className = 'open-list-mode-display';
+  // 使用 SVG icon
+  const openIcon = createSVGIcon('public/open.svg');
+  if (openIcon) {
+    openButton.appendChild(openIcon);
+  }
 
   const optionsMenu = document.createElement('div');
   optionsMenu.className = 'open-list-options';
@@ -7643,11 +7655,6 @@ function createOpenListControl(list) {
     { key: 'new', label: '新視窗' },
     { key: 'current', label: '目前視窗' },
   ];
-
-  const updateModeLabel = () => {
-    const option = options.find((item) => item.key === currentMode);
-    modeDisplay.textContent = `${option?.label || '新視窗'} ▾`;
-  };
 
   const setSelectedOption = (mode) => {
     options.forEach((option) => {
@@ -7665,6 +7672,10 @@ function createOpenListControl(list) {
 
   const openOptions = () => {
     closeAllDropdowns();
+    // 計算按鈕位置，設置下拉選單位置（參考開啟群組的實現）
+    const buttonRect = openButton.getBoundingClientRect();
+    optionsMenu.style.top = `${buttonRect.bottom + 6}px`;
+    optionsMenu.style.right = `${window.innerWidth - buttonRect.right}px`;
     optionsMenu.classList.add('is-open');
     activeDropdowns.add(optionsMenu);
   };
@@ -7677,13 +7688,9 @@ function createOpenListControl(list) {
     openOptions();
   };
 
-  openButton.addEventListener('click', () => {
-    closeOptions();
-    openListByMode(list, currentMode);
-  });
-
-  modeDisplay.addEventListener('click', (event) => {
-    event.stopPropagation();
+  // 點擊按鈕顯示選單（而不是直接開啟）
+  openButton.addEventListener('click', (e) => {
+    e.stopPropagation();
     toggleOptions();
   });
 
@@ -7697,21 +7704,19 @@ function createOpenListControl(list) {
     optionButton.className = 'open-list-option';
     optionButton.textContent = option.label;
     optionButton.dataset.mode = option.key;
-    optionButton.addEventListener('click', (event) => {
+    optionButton.addEventListener('click', async (event) => {
       event.stopPropagation();
       currentMode = option.key;
-      updateModeLabel();
       setSelectedOption(option.key);
       closeOptions();
+      // 點擊選項後直接開啟清單
+      await openListByMode(list, currentMode);
     });
     optionsMenu.appendChild(optionButton);
   });
 
-  updateModeLabel();
   setSelectedOption(currentMode);
 
-  openButton.appendChild(label);
-  openButton.appendChild(modeDisplay);
   container.appendChild(openButton);
   container.appendChild(optionsMenu);
   return container;
@@ -7773,9 +7778,15 @@ async function openGroupByMode(list, group, mode) {
 function createRemoveDuplicatesButton(list, listSection) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'remove-duplicates-button';
-  button.textContent = '移除重複';
-  button.title = '檢查並移除與其他清單重複的分頁';
+  button.className = 'list-action-button list-remove-duplicates-button';
+  button.title = '移除重複分頁';
+  button.setAttribute('aria-label', '移除重複');
+
+  // 使用 SVG icon
+  const deleteDuplicateIcon = createSVGIcon('public/delete_duplicate.svg');
+  if (deleteDuplicateIcon) {
+    button.appendChild(deleteDuplicateIcon);
+  }
 
   button.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -8022,9 +8033,15 @@ function createMergeListButton(list, listSection) {
 
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'merge-list-button';
-  button.textContent = '合併清單';
-  button.title = '將此清單與其他清單合併';
+  button.className = 'list-action-button list-merge-button';
+  button.title = '合併清單';
+  button.setAttribute('aria-label', '合併清單');
+
+  // 使用 SVG icon
+  const mergeIcon = createSVGIcon('public/merge.svg');
+  if (mergeIcon) {
+    button.appendChild(mergeIcon);
+  }
 
   button.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -8064,24 +8081,24 @@ function showMergeListModal(sourceListId) {
   
   // 向後兼容：檢查舊結構
   if (!hasTabs) {
-    // 檢查 ungroupedTabs
-    if (sourceList.ungroupedTabs && Array.isArray(sourceList.ungroupedTabs) && sourceList.ungroupedTabs.length > 0) {
-      hasTabs = true;
-    }
-    
-    // 檢查所有群組中的分頁
-    if (!hasTabs && sourceList.groups && Array.isArray(sourceList.groups)) {
-      for (const group of sourceList.groups) {
-        if (group.tabs && Array.isArray(group.tabs) && group.tabs.length > 0) {
-          hasTabs = true;
-          break;
-        }
+  // 檢查 ungroupedTabs
+  if (sourceList.ungroupedTabs && Array.isArray(sourceList.ungroupedTabs) && sourceList.ungroupedTabs.length > 0) {
+    hasTabs = true;
+  }
+  
+  // 檢查所有群組中的分頁
+  if (!hasTabs && sourceList.groups && Array.isArray(sourceList.groups)) {
+    for (const group of sourceList.groups) {
+      if (group.tabs && Array.isArray(group.tabs) && group.tabs.length > 0) {
+        hasTabs = true;
+        break;
       }
     }
-    
+  }
+  
     // 向後相容：檢查更舊結構 list.tabs
-    if (!hasTabs && sourceList.tabs && Array.isArray(sourceList.tabs) && sourceList.tabs.length > 0) {
-      hasTabs = true;
+  if (!hasTabs && sourceList.tabs && Array.isArray(sourceList.tabs) && sourceList.tabs.length > 0) {
+    hasTabs = true;
     }
   }
   
@@ -8219,24 +8236,24 @@ function showMergeListModal(sourceListId) {
       // 向後兼容：使用舊結構
       // 計算群組數量
       groupCount = (list.groups && Array.isArray(list.groups)) ? list.groups.length : 0;
-      
-      // 計算未分組分頁數量
-      if (list.ungroupedTabs && Array.isArray(list.ungroupedTabs)) {
-        totalTabCount += list.ungroupedTabs.length;
-      }
-      
-      // 計算所有群組中的分頁數量
-      if (list.groups && Array.isArray(list.groups)) {
-        list.groups.forEach((group) => {
-          if (group.tabs && Array.isArray(group.tabs)) {
-            totalTabCount += group.tabs.length;
-          }
-        });
-      }
-      
+    
+    // 計算未分組分頁數量
+    if (list.ungroupedTabs && Array.isArray(list.ungroupedTabs)) {
+      totalTabCount += list.ungroupedTabs.length;
+    }
+    
+    // 計算所有群組中的分頁數量
+    if (list.groups && Array.isArray(list.groups)) {
+      list.groups.forEach((group) => {
+        if (group.tabs && Array.isArray(group.tabs)) {
+          totalTabCount += group.tabs.length;
+        }
+      });
+    }
+    
       // 向後相容：檢查更舊結構 list.tabs
-      if (totalTabCount === 0 && list.tabs && Array.isArray(list.tabs)) {
-        totalTabCount = list.tabs.length;
+    if (totalTabCount === 0 && list.tabs && Array.isArray(list.tabs)) {
+      totalTabCount = list.tabs.length;
       }
     }
     
@@ -9151,10 +9168,9 @@ function renderAllLists() {
     const actionsContainer = document.createElement('div');
     actionsContainer.className = 'list-actions';
     
-    // 暫存清單不顯示刪除按鈕
-    if (!isStashList(list)) {
-    actionsContainer.appendChild(createDeleteListButton(list, listSection));
-    }
+    // 按鈕順序：開啟清單、移除重複、合併清單、刪除清單
+    // 「開啟清單」按鈕在 popup 和 HTML 頁面中都顯示
+    actionsContainer.appendChild(createOpenListControl(list));
     
     // 在 popup 中隱藏「移除重複項目」和「合併清單」按鈕，在 HTML 頁面中顯示
     if (isPageView) {
@@ -9164,8 +9180,11 @@ function renderAllLists() {
       actionsContainer.appendChild(createMergeListButton(list, listSection));
       }
     }
-    // 「開啟清單」按鈕在 popup 和 HTML 頁面中都顯示
-    actionsContainer.appendChild(createOpenListControl(list));
+    
+    // 暫存清單不顯示刪除按鈕
+    if (!isStashList(list)) {
+      actionsContainer.appendChild(createDeleteListButton(list, listSection));
+    }
     
     // 將按鈕容器添加到名稱容器中
     nameContainer.appendChild(actionsContainer);
@@ -9616,7 +9635,7 @@ function createBookmarkTree(bookmarksTree, container, form = null) {
   if (!form) {
     form = container.closest('.add-entry-form') || container.closest('.inline-add-form');
   }
-  
+
   // 過濾掉根節點，只顯示實際的書籤資料夾
   const rootNodes = Array.isArray(bookmarksTree) ? bookmarksTree : [bookmarksTree];
   
