@@ -120,8 +120,8 @@ export async function POST(request: NextRequest) {
 
     // 測試 3: Pageview
     try {
-      const today = new Date();
-      const dateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+      const { getTodayDateStringUTC } = await import('@/lib/utils/date');
+      const dateStr = getTodayDateStringUTC();
       
       const beforePageview = await WebStatModel.findOne({ date: dateStr }).lean();
       const beforeCount = beforePageview?.pageViews || 0;
@@ -153,8 +153,8 @@ export async function POST(request: NextRequest) {
     // 測試 4: 資料驗證
     try {
       const finalUser = await UserActivityModel.findOne({ uuid: testUuid }).lean();
-      const today = new Date();
-      const dateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+      const { getTodayDateStringUTC } = await import('@/lib/utils/date');
+      const dateStr = getTodayDateStringUTC();
       const finalWebStat = await WebStatModel.findOne({ date: dateStr }).lean();
 
       testResults.tests.verification = {

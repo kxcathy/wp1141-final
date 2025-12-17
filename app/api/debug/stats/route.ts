@@ -15,8 +15,9 @@ export async function GET() {
 
     // 檢查 UserActivity 集合
     const userCount = await UserActivityModel.countDocuments({});
+    // 改為按 lastActiveAt 排序，這樣可以看到最近活動的用戶
     const recentUsers = await UserActivityModel.find({})
-      .sort({ installedAt: -1 })
+      .sort({ lastActiveAt: -1 })
       .limit(5)
       .lean();
     

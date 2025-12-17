@@ -29,11 +29,12 @@ export async function GET() {
     console.log('[Stats API] 網站訪客總數:', totalWebsiteVisitors);
 
     // 計算總清單數 (加總所有用戶的 listCount)
+    // 使用 $ifNull 處理 null/undefined 值
     const listCountResult = await UserActivityModel.aggregate([
       {
         $group: {
           _id: null,
-          total: { $sum: '$stats.listCount' },
+          total: { $sum: { $ifNull: ['$stats.listCount', 0] } },
         },
       },
     ]);
@@ -45,7 +46,7 @@ export async function GET() {
       {
         $group: {
           _id: null,
-          total: { $sum: '$stats.publishedCount' },
+          total: { $sum: { $ifNull: ['$stats.publishedCount', 0] } },
         },
       },
     ]);
@@ -57,7 +58,7 @@ export async function GET() {
       {
         $group: {
           _id: null,
-          total: { $sum: '$stats.tabCount' },
+          total: { $sum: { $ifNull: ['$stats.tabCount', 0] } },
         },
       },
     ]);

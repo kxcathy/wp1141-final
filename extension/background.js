@@ -369,14 +369,32 @@ async function sendTelemetryHeartbeat() {
       if (!response.ok) {
         const errorText = await response.text().catch(() => '無法讀取錯誤訊息');
         console.error('[Telemetry] Non-200 response:', response.status, errorText);
+        
+        // 如果是 404（找不到用戶），可能是資料庫被清空或用戶不存在
+        // 清除本地的 userId 並重新觸發 install
+        if (response.status === 404) {
+          console.log('[Telemetry] 收到 404，清除本地 userId 並重新觸發 install');
+          await chrome.storage.local.remove(TELEMETRY_USER_ID_KEY);
+          await chrome.storage.local.remove(TELEMETRY_LAST_PING_KEY);
+          
+          // 重新獲取 userId（會觸發 install 追蹤）
+          const newUserId = await getOrCreateTelemetryUserId();
+          if (newUserId) {
+            console.log('[Telemetry] 已重新創建 userId:', newUserId);
+            // 不更新 lastPing，讓下次可以立即重試 heartbeat
+            return;
+          }
+        }
+        // 其他錯誤不更新 lastPing，讓下次可以重試
+        return;
       } else {
         const responseData = await response.json().catch(() => null);
         console.log('[Telemetry] ✅ Heartbeat 成功:', responseData?.message || 'OK');
+        
+        // 只有成功時才更新 lastPing
+        await chrome.storage.local.set({ [TELEMETRY_LAST_PING_KEY]: now });
+        console.log('[Telemetry] ✅ Heartbeat 完成，lastPing 已更新:', new Date(now).toISOString());
       }
-
-      // 只有成功時才更新 lastPing
-      await chrome.storage.local.set({ [TELEMETRY_LAST_PING_KEY]: now });
-      console.log('[Telemetry] ✅ Heartbeat 完成，lastPing 已更新:', new Date(now).toISOString());
     } catch (err) {
       console.error('[Telemetry] ❌ Network/Fetch 錯誤:', err?.name || 'Unknown', err?.message || String(err));
       console.error('[Telemetry] 錯誤詳情:', err);

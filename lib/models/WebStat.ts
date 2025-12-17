@@ -4,6 +4,7 @@ export interface WebStat {
   date: string; // Format: "YYYY-MM-DD"
   visitors: number;
   pageViews: number;
+  visitorKeys?: string[]; // 用於去重的訪客識別（IP + User-Agent 的組合）
 }
 
 export type WebStatDocument = HydratedDocument<WebStat>;
@@ -33,6 +34,11 @@ const WebStatSchema = new Schema<WebStat>(
       type: Number,
       default: 0,
       min: 0,
+    },
+    visitorKeys: {
+      type: [String],
+      default: [],
+      required: false,
     },
   },
   {

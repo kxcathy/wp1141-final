@@ -577,6 +577,52 @@ curl https://wp1141-final.vercel.app/api/debug/stats
 
 ---
 
+### 7. `/api/debug/raw-stats` (GET)
+
+**用途：** 取得原始統計資料（未經聚合），用於驗證統計 API 的計算是否正確
+
+**使用時機：**
+- 懷疑 monitor 頁面顯示的資料不正確
+- 需要驗證統計 API 的聚合邏輯
+- 需要查看每個用戶的詳細資料
+
+**範例：**
+```bash
+curl https://wp1141-final.vercel.app/api/debug/raw-stats | jq '.'
+```
+
+**返回資料包含：**
+- 每個用戶的完整資料（stats, geo, lastActiveAt）
+- 手動計算的統計（用於與 Overview API 比較）
+- WebStat 的詳細記錄
+
+---
+
+### 8. 統計資料驗證腳本
+
+**用途：** 自動驗證統計資料的一致性
+
+**使用方法：**
+```bash
+# Vercel
+npm run verify:stats
+
+# 本地
+npm run verify:stats:local
+```
+
+**功能：**
+- 比較 Overview API 和原始資料計算的結果
+- 顯示每個用戶的詳細資料
+- 檢查資料一致性
+
+**使用時機：**
+- 懷疑 monitor 頁面顯示的資料不正確
+- 部署後驗證統計功能正常
+- 需要排查統計資料問題
+
+---
+
 ## 🐛 常見問題排查
 
 ### 問題 1: Extension Heartbeat 成功但資料沒更新
@@ -815,7 +861,117 @@ Extension 的請求通常不會有 CORS 問題（因為是 extension context）�
 
 ---
 
-### 問題 4: 資料寫入但查詢不到
+### 問題 4: Monitor 頁面顯示的資料不正確
+
+**症狀：**
+- Extension heartbeat 成功，資料已寫入資料庫
+- `/api/debug/user/[uuid]` 顯示資料已更新
+- 但 `/monitor` 頁面顯示的統計資料不正確
+
+**完整排查步驟：**
+
+#### Step 1: 使用驗證腳本檢查資料一致性
+
+```bash
+# Vercel
+npm run verify:stats
+
+# 本地
+npm run verify:stats:local
+```
+
+這個腳本會：
+- 比較 Overview API 和原始資料計算的結果
+- 顯示每個用戶的詳細資料
+- 檢查資料一致性
+
+**預期結果：**
+- ✅ 所有統計資料一致
+- 如果看到不一致，查看差異在哪裡
+
+---
+
+#### Step 2: 手動驗證 Overview API
+
+```bash
+# 取得 Overview 統計
+curl https://wp1141-final.vercel.app/api/stats/overview | jq '.data'
+
+# 取得原始資料
+curl https://wp1141-final.vercel.app/api/debug/raw-stats | jq '.data.manualCalculations'
+```
+
+**比較：**
+- `totalLists` vs `manualCalculations.totalLists`
+- `totalPublishedLists` vs `manualCalculations.publishedLists`
+- `totalTabs` vs `manualCalculations.totalTabs`
+- `weeklyActiveUsers` vs `weeklyActiveUsers`
+
+---
+
+#### Step 3: 檢查每個用戶的資料
+
+```bash
+curl https://wp1141-final.vercel.app/api/debug/raw-stats | jq '.data.users[] | {
+  uuid: .uuid,
+  lastActiveAt: .lastActiveAt,
+  stats: .stats,
+  isWeeklyActive: .isWeeklyActive
+}'
+```
+
+**檢查：**
+- 每個用戶的 `stats` 是否正確
+- `isWeeklyActive` 是否正確（過去 7 天內有活動）
+- 是否有用戶的資料格式不正確
+
+---
+
+#### Step 4: 檢查聚合邏輯
+
+如果驗證腳本顯示不一致，檢查：
+
+1. **總清單數計算：**
+   ```bash
+   # Overview API 使用聚合查詢
+   # 原始資料使用 reduce 計算
+   # 兩者應該一致
+   ```
+
+2. **週活躍用戶計算：**
+   ```bash
+   # 檢查時間範圍是否正確（過去 7 天）
+   curl https://wp1141-final.vercel.app/api/debug/raw-stats | jq '.data.weeklyActiveThreshold'
+   ```
+
+3. **資料格式問題：**
+   - 某些用戶的 `stats` 可能為 `null` 或 `undefined`
+   - 檢查是否有用戶缺少 `stats` 欄位
+
+---
+
+#### Step 5: 檢查前端顯示邏輯
+
+如果 API 資料正確，但 monitor 頁面顯示錯誤：
+
+1. **檢查前端快取：**
+   - 嘗試硬重新整理（Ctrl+Shift+R）
+   - 檢查瀏覽器開發者工具的 Network 標籤
+
+2. **檢查前端程式碼：**
+   - 查看 `/app/monitor/page.tsx`
+   - 確認資料顯示邏輯正確
+
+---
+
+**解決方案：**
+- 如果 API 資料正確 → 檢查前端顯示邏輯
+- 如果 API 資料不正確 → 檢查聚合查詢邏輯
+- 如果原始資料不正確 → 檢查資料寫入邏輯
+
+---
+
+### 問題 5: 資料寫入但查詢不到
 
 **症狀：**
 - `/api/debug/user/[uuid]` 顯示資料已更新

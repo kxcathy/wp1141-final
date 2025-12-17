@@ -24,6 +24,37 @@ export default function ListViewPage() {
   const [openMode, setOpenMode] = useState<'current' | 'new'>('current'); // 開啟模式：目前視窗或新視窗
   const [isOptionsOpen, setIsOptionsOpen] = useState(false); // 下拉選單是否開啟
 
+  // 追蹤頁面瀏覽（使用 useRef 防止 React Strict Mode 重複執行）
+  useEffect(() => {
+    let hasTracked = false;
+    
+    const trackPageview = async () => {
+      // 防止重複執行（React Strict Mode）
+      if (hasTracked) {
+        console.log('[ListView] 已追蹤，跳過重複執行');
+        return;
+      }
+
+      // 使用 randomId 作為 key，避免同一個清單頁面重複追蹤
+      const tracked = sessionStorage.getItem(`list_pageview_${randomId}`);
+      if (tracked) return;
+      
+      hasTracked = true;
+      try {
+        const response = await fetch('/api/track/pageview', { method: 'POST' });
+        const data = await response.json();
+        if (data.success) {
+          console.log('[ListView] Pageview tracked:', data.data);
+          sessionStorage.setItem(`list_pageview_${randomId}`, 'true');
+        }
+      } catch (error) {
+        console.error('[ListView] Pageview tracking error:', error);
+        hasTracked = false; // 失敗時重置，允許重試
+      }
+    };
+    trackPageview();
+  }, [randomId]);
+
   // 偵測是否為 Chrome 瀏覽器
   useEffect(() => {
     if (typeof window !== 'undefined') {

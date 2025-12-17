@@ -44,6 +44,37 @@ export default function MonitorPage() {
   const [domains, setDomains] = useState<DomainData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+
+  // 追蹤 monitor 頁面的 pageview（使用 useRef 防止 React Strict Mode 重複執行）
+  useEffect(() => {
+    let hasTracked = false;
+    
+    const trackPageview = async () => {
+      // 防止重複執行（React Strict Mode）
+      if (hasTracked) {
+        console.log('[Monitor] 已追蹤，跳過重複執行');
+        return;
+      }
+
+      const tracked = sessionStorage.getItem('monitor_pageview_tracked');
+      if (tracked) return;
+      
+      hasTracked = true;
+      try {
+        const response = await fetch('/api/track/pageview', { method: 'POST' });
+        const data = await response.json();
+        if (data.success) {
+          console.log('[Monitor] Pageview tracked:', data.data);
+          sessionStorage.setItem('monitor_pageview_tracked', 'true');
+        }
+      } catch (error) {
+        console.error('[Monitor] Pageview tracking error:', error);
+        hasTracked = false; // 失敗時重置，允許重試
+      }
+    };
+    trackPageview();
+  }, []);
 
   useEffect(() => {
     const loadData = async () => {
@@ -52,11 +83,13 @@ export default function MonitorPage() {
         setLoading(true);
         setError(null);
 
+        // 加入 cache-busting 參數，確保取得最新資料
+        const timestamp = Date.now();
         const [overviewRes, trendsRes, geoRes, domainsRes] = await Promise.all([
-          fetch('/api/stats/overview'),
-          fetch('/api/stats/trends'),
-          fetch('/api/stats/geo'),
-          fetch('/api/stats/domains'),
+          fetch(`/api/stats/overview?t=${timestamp}`),
+          fetch(`/api/stats/trends?t=${timestamp}`),
+          fetch(`/api/stats/geo?t=${timestamp}`),
+          fetch(`/api/stats/domains?t=${timestamp}`),
         ]);
 
         const [overviewJson, trendsJson, geoJson, domainsJson] = await Promise.all([
@@ -80,6 +113,7 @@ export default function MonitorPage() {
         setTrends(trendsJson.data || []);
         setGeo(geoJson.data);
         setDomains(domainsJson.data);
+        setLastUpdated(new Date());
       } catch (err: any) {
         console.error('[Monitor] 載入統計資料錯誤:', err);
         setError(err.message || '載入統計資料失敗');
@@ -89,6 +123,11 @@ export default function MonitorPage() {
     };
 
     loadData();
+    
+    // 每 10 秒自動刷新資料（更頻繁的更新）
+    const interval = setInterval(loadData, 10000);
+    
+    return () => clearInterval(interval);
   }, []);
 
   return (
@@ -128,9 +167,48 @@ export default function MonitorPage() {
               <div className="bg-white/80 backdrop-blur rounded-2xl shadow-md border border-slate-200 px-6 py-5 md:px-8 md:py-6">
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="text-lg font-semibold text-slate-900">Overview</h2>
-                  <span className="text-xs text-slate-400">
-                    Last refreshed just now
-                  </span>
+                  <div className="flex items-center gap-3">
+                    {lastUpdated && (
+                      <span className="text-xs text-slate-400">
+                        Updated: {lastUpdated.toLocaleTimeString()}
+                      </span>
+                    )}
+                    <button
+                      onClick={async () => {
+                        setLoading(true);
+                        try {
+                          const timestamp = Date.now();
+                          const [overviewRes, trendsRes, geoRes, domainsRes] = await Promise.all([
+                            fetch(`/api/stats/overview?t=${timestamp}`),
+                            fetch(`/api/stats/trends?t=${timestamp}`),
+                            fetch(`/api/stats/geo?t=${timestamp}`),
+                            fetch(`/api/stats/domains?t=${timestamp}`),
+                          ]);
+
+                          const [overviewJson, trendsJson, geoJson, domainsJson] = await Promise.all([
+                            overviewRes.json(),
+                            trendsRes.json(),
+                            geoRes.json(),
+                            domainsRes.json(),
+                          ]);
+
+                          if (overviewJson.success) setOverview(overviewJson.data);
+                          if (trendsJson.success) setTrends(trendsJson.data || []);
+                          if (geoJson.success) setGeo(geoJson.data);
+                          if (domainsJson.success) setDomains(domainsJson.data);
+                          setLastUpdated(new Date());
+                        } catch (err: any) {
+                          console.error('[Monitor] 手動刷新錯誤:', err);
+                        } finally {
+                          setLoading(false);
+                        }
+                      }}
+                      disabled={loading}
+                      className="text-xs text-blue-600 hover:text-blue-800 underline disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {loading ? 'Refreshing...' : 'Refresh'}
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                   <StatCard label="Total Installs" value={overview.totalInstalls} />

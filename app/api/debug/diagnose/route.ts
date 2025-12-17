@@ -136,8 +136,8 @@ export async function GET(request: NextRequest) {
 
   // 5. 檢查 WebStat
   try {
-    const today = new Date();
-    const dateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    const { getTodayDateStringUTC } = await import('@/lib/utils/date');
+    const dateStr = getTodayDateStringUTC();
     const todayStat = await WebStatModel.findOne({ date: dateStr }).lean();
 
     diagnosis.checks.webStat = {
