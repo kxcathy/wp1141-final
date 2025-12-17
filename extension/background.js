@@ -7,6 +7,17 @@ let currentListId = null;
 const STASH_LIST_ID = '__stash__';
 
 // ============================================================================
+// 遙測 (Telemetry) 設定
+// ============================================================================
+
+// TODO: 部署到正式環境後，將此 URL 換成 Vercel 正式站
+const TELEMETRY_API_BASE = 'https://wp1141-final.vercel.app/api';
+const TELEMETRY_USER_ID_KEY = 'telemetryUserId';
+const TELEMETRY_LAST_PING_KEY = 'telemetryLastPing';
+// 心跳間隔：目前設定為 6 小時
+const TELEMETRY_HEARTBEAT_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+// ============================================================================
 // 父清單追蹤機制 (Parent List Tracking)
 // ============================================================================
 
@@ -142,6 +153,11 @@ async function saveState() {
   });
   
   await persistState({ lists: cleanedLists, currentListId });
+
+  // 狀態變動後嘗試送出一次遙測心跳（內部仍有節流機制）
+  sendTelemetryHeartbeat().catch((err) => {
+    console.error('[Telemetry] heartbeat after saveState failed:', err);
+  });
 }
 
 const stateInitialization = loadState().then(async (state) => {
@@ -169,6 +185,187 @@ const stateInitialization = loadState().then(async (state) => {
 });
 
 const ensureState = () => stateInitialization;
+
+// ============================================================================
+// 遙測 (Telemetry) 輔助函數
+// ============================================================================
+
+function getTopDomainsFromLists(targetLists) {
+  const domains = {};
+  if (!Array.isArray(targetLists)) return domains;
+
+  const addUrl = (url) => {
+    if (!url) return;
+    try {
+      const hostname = new URL(url).hostname;
+      if (!hostname) return;
+      domains[hostname] = (domains[hostname] || 0) + 1;
+    } catch (e) {
+      // 忽略無效 URL
+    }
+  };
+
+  targetLists.forEach((list) => {
+    if (!list) return;
+
+    // 優先使用新的 items 結構
+    if (list.items && Array.isArray(list.items)) {
+      list.items.forEach((item) => {
+        if (item.type === 'group' && item.tabs && Array.isArray(item.tabs)) {
+          item.tabs.forEach((tab) => addUrl(tab.url));
+        } else if (
+          item.type === 'ungroup' &&
+          item.tabs &&
+          Array.isArray(item.tabs) &&
+          item.tabs.length > 0
+        ) {
+          addUrl(item.tabs[0].url);
+        }
+      });
+    } else {
+      // 向後相容：舊結構 groups + ungroupedTabs
+      if (list.groups && Array.isArray(list.groups)) {
+        list.groups.forEach((group) => {
+          if (group.tabs && Array.isArray(group.tabs)) {
+            group.tabs.forEach((tab) => addUrl(tab.url));
+          }
+        });
+      }
+      if (list.ungroupedTabs && Array.isArray(list.ungroupedTabs)) {
+        list.ungroupedTabs.forEach((tab) => addUrl(tab.url));
+      }
+      if (list.websiteList && Array.isArray(list.websiteList)) {
+        list.websiteList.forEach((tab) => addUrl(tab.url));
+      }
+    }
+  });
+
+  return domains;
+}
+
+function computeTelemetryStats() {
+  // 排除暫存清單
+  const realLists = lists.filter(
+    (list) => list && list.id !== STASH_LIST_ID && list.isStash !== true
+  );
+
+  let tabCount = 0;
+  let publishedCount = 0;
+
+  realLists.forEach((list) => {
+    // 判斷是否已分享（sharedInfo.randomId 存在）
+    if (list.sharedInfo && list.sharedInfo.randomId) {
+      publishedCount += 1;
+    }
+
+    // 統計分頁數量
+    if (list.items && Array.isArray(list.items)) {
+      list.items.forEach((item) => {
+        if (item.tabs && Array.isArray(item.tabs)) {
+          tabCount += item.tabs.length;
+        }
+      });
+    } else {
+      if (list.groups && Array.isArray(list.groups)) {
+        list.groups.forEach((group) => {
+          if (group.tabs && Array.isArray(group.tabs)) {
+            tabCount += group.tabs.length;
+          }
+        });
+      }
+      if (list.ungroupedTabs && Array.isArray(list.ungroupedTabs)) {
+        tabCount += list.ungroupedTabs.length;
+      }
+      if (list.websiteList && Array.isArray(list.websiteList)) {
+        tabCount += list.websiteList.length;
+      }
+    }
+  });
+
+  const listCount = realLists.length;
+  const topDomains = getTopDomainsFromLists(realLists);
+
+  return {
+    stats: {
+      listCount,
+      publishedCount,
+      tabCount,
+    },
+    topDomains,
+  };
+}
+
+async function getOrCreateTelemetryUserId() {
+  try {
+    const stored = await chrome.storage.local.get(TELEMETRY_USER_ID_KEY);
+    if (stored && stored[TELEMETRY_USER_ID_KEY]) {
+      console.log('[Telemetry] existing user id:', stored[TELEMETRY_USER_ID_KEY]);
+      return stored[TELEMETRY_USER_ID_KEY];
+    }
+
+    const userId =
+      (self.crypto && self.crypto.randomUUID && self.crypto.randomUUID()) ||
+      `u-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+
+    await chrome.storage.local.set({ [TELEMETRY_USER_ID_KEY]: userId });
+    console.log('[Telemetry] created new user id:', userId);
+
+    // 嘗試送出 install 事件（失敗時靜默忽略）
+    fetch(`${TELEMETRY_API_BASE}/track/install`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uuid: userId }),
+    }).catch((err) => {
+      console.error('[Telemetry] install ping failed:', err);
+    });
+
+    return userId;
+  } catch (error) {
+    console.error('[Telemetry] getOrCreateTelemetryUserId error:', error);
+    return null;
+  }
+}
+
+async function sendTelemetryHeartbeat() {
+  try {
+    const userId = await getOrCreateTelemetryUserId();
+    if (!userId) return;
+
+    const now = Date.now();
+    const stored = await chrome.storage.local.get(TELEMETRY_LAST_PING_KEY);
+    const last = stored[TELEMETRY_LAST_PING_KEY];
+
+    // 開發用節流（目前設為 1 分鐘）
+    if (last && now - last < TELEMETRY_HEARTBEAT_INTERVAL_MS) {
+      console.log('[Telemetry] skip heartbeat due to throttle');
+      return;
+    }
+
+    const platformInfo = await chrome.runtime.getPlatformInfo();
+    const { stats, topDomains } = computeTelemetryStats();
+    console.log('[Telemetry] sending heartbeat with stats:', stats, 'domains:', Object.keys(topDomains).length);
+
+    await fetch(`${TELEMETRY_API_BASE}/track/active`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        uuid: userId,
+        stats,
+        meta: {
+          platform: platformInfo.os || 'unknown',
+          topDomains,
+        },
+      }),
+    }).catch((err) => {
+      console.error('[Telemetry] active ping failed:', err);
+    });
+
+    await chrome.storage.local.set({ [TELEMETRY_LAST_PING_KEY]: now });
+    console.log('[Telemetry] heartbeat sent at', new Date(now).toISOString());
+  } catch (error) {
+    console.error('[Telemetry] sendTelemetryHeartbeat error:', error);
+  }
+}
 
 // ============================================================================
 // 父清單追蹤機制 - 輔助函式
@@ -314,6 +511,11 @@ stateInitialization.then(async () => {
     loadWindowMapping(),       // 載入指紋 (死掉的視窗)
     loadWindowToListMapping()  // 載入 ID 映射 (活著的視窗)
   ]);
+
+  // 在狀態初始化完成後送出一次遙測心跳（內部仍有 24 小時節流）
+  sendTelemetryHeartbeat().catch((err) => {
+    console.error('[Telemetry] initial heartbeat failed:', err);
+  });
 });
 
 // 註冊右鍵選單

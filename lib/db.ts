@@ -35,10 +35,35 @@ async function connectDB(): Promise<typeof mongoose> {
       bufferCommands: false,
     };
 
-    cached.promise = mongoose.connect(MONGODB_URI!, opts).then((mongoose) => {
-      console.log('✅ MongoDB 連接成功');
-      return mongoose;
-    });
+    cached.promise = mongoose.connect(MONGODB_URI!, opts)
+      .then((mongoose) => {
+        console.log('✅ MongoDB 連接成功');
+        return mongoose;
+      })
+      .catch((error) => {
+        console.error('❌ MongoDB 連接失敗');
+        if (error.message.includes('authentication failed')) {
+          console.error('   錯誤: 認證失敗');
+          console.error('   可能原因:');
+          console.error('     1. 用戶名或密碼不正確（最常見）');
+          console.error('     2. IP 白名單未設定（允許所有 IP: 0.0.0.0/0）');
+          console.error('     3. 資料庫用戶沒有正確的權限');
+          console.error('     4. 密碼包含特殊字符，需要 URL 編碼');
+          console.error('   解決步驟:');
+          console.error('     1. 運行 npm run diagnose:mongodb 檢查 URI 格式');
+          console.error('     2. 在 MongoDB Atlas 中檢查 Database Access 用戶設定');
+          console.error('     3. 在 Network Access 中添加 IP 白名單（或 0.0.0.0/0）');
+          console.error('     4. 如果使用 Vercel 託管 MongoDB，檢查 Vercel Dashboard 設定');
+          console.error('   詳細指南: 查看 VERCEL_MONGODB_SETUP.md');
+        } else if (error.message.includes('ENOTFOUND') || error.message.includes('getaddrinfo')) {
+          console.error('   錯誤: 無法解析主機名');
+          console.error('   可能原因: Cluster 網址不正確或網路問題');
+        } else if (error.message.includes('timeout')) {
+          console.error('   錯誤: 連接超時');
+          console.error('   可能原因: IP 白名單未設定或網路問題');
+        }
+        throw error;
+      });
   }
 
   try {

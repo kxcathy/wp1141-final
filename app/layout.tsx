@@ -2,8 +2,8 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Tab Organizer - 分享清單',
-  description: '分享和管理你的分頁清單',
+  title: 'Tab Organizer - Tame Your Tabs, Reclaim Your Memory',
+  description: 'The ultimate drag-and-drop tab manager for power users. Organize, save, and share your tabs effortlessly.',
 };
 
 export default function RootLayout({
