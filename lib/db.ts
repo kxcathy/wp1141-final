@@ -37,8 +37,8 @@ async function connectDB(): Promise<typeof mongoose> {
 
     cached.promise = mongoose.connect(MONGODB_URI!, opts)
       .then((mongoose) => {
-        console.log('✅ MongoDB 連接成功');
-        return mongoose;
+      console.log('✅ MongoDB 連接成功');
+      return mongoose;
       })
       .catch((error) => {
         console.error('❌ MongoDB 連接失敗');
@@ -63,7 +63,7 @@ async function connectDB(): Promise<typeof mongoose> {
           console.error('   可能原因: IP 白名單未設定或網路問題');
         }
         throw error;
-      });
+    });
   }
 
   try {

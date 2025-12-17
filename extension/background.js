@@ -12,6 +12,7 @@ const STASH_LIST_ID = '__stash__';
 
 // TODO: 部署到正式環境後，將此 URL 換成 Vercel 正式站
 const TELEMETRY_API_BASE = 'https://wp1141-final.vercel.app/api';
+// const TELEMETRY_API_BASE = 'http://localhost:3000/api';
 const TELEMETRY_USER_ID_KEY = 'telemetryUserId';
 const TELEMETRY_LAST_PING_KEY = 'telemetryLastPing';
 // 心跳間隔：目前設定為 30 秒（評分期間即時觀察用）
