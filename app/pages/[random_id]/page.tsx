@@ -50,6 +50,13 @@ export default function ListViewPage() {
         setExtensionAvailable(true);
       } else if (event.data && event.data.type === 'TAB_ORGANIZER_RESPONSE') {
         console.log('[page] 收到 Extension 回應:', event.data);
+        console.log('[page] 回應詳細資訊:', {
+          success: event.data.success,
+          status: event.data.data?.status,
+          error: event.data.data?.error,
+          count: event.data.data?.count,
+          fullData: event.data.data
+        });
         setIsOpeningTabs(false);
         
         if (event.data.success) {
@@ -58,6 +65,7 @@ export default function ListViewPage() {
           setTimeout(() => setOpenTabsMessage(''), 3000);
         } else {
           const errorMsg = event.data.data?.error || '未知錯誤';
+          console.error('[page] Extension 錯誤:', errorMsg, event.data.data);
           setOpenTabsMessage(`❌ 開啟失敗: ${errorMsg}`);
           setTimeout(() => setOpenTabsMessage(''), 5000);
         }

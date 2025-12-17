@@ -2876,9 +2876,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         
         const { urls, urlsWithGroups, openInNewWindow } = message;
         
+        console.log('[open-tabs-from-web] 收到消息:', {
+          hasUrls: !!urls,
+          hasUrlsWithGroups: !!urlsWithGroups,
+          urlsLength: urls?.length,
+          urlsWithGroupsLength: urlsWithGroups?.length,
+          openInNewWindow,
+          messageKeys: Object.keys(message)
+        });
+        
         // 向後兼容：如果收到舊格式（只有 urls），轉換為新格式
         let urlsWithGroupsData = urlsWithGroups;
         if (!urlsWithGroupsData && urls && Array.isArray(urls)) {
+          console.log('[open-tabs-from-web] 轉換舊格式 urls 為新格式');
           urlsWithGroupsData = urls.map(url => ({
             url: url,
             groupId: null,
@@ -2887,13 +2897,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }));
         }
         
-        console.log('[open-tabs-from-web] 收到請求:', { 
-          urlsWithGroupsCount: urlsWithGroupsData?.length, 
+        console.log('[open-tabs-from-web] 處理後的數據:', { 
+          urlsWithGroupsCount: urlsWithGroupsData?.length,
+          isArray: Array.isArray(urlsWithGroupsData),
+          firstItem: urlsWithGroupsData?.[0],
           openInNewWindow 
         });
         
         // 驗證 urlsWithGroups 參數
         if (!Array.isArray(urlsWithGroupsData) || urlsWithGroupsData.length === 0) {
+          console.error('[open-tabs-from-web] 數據驗證失敗:', {
+            urlsWithGroupsData,
+            isArray: Array.isArray(urlsWithGroupsData),
+            length: urlsWithGroupsData?.length
+          });
           safeSendResponse({ status: 'error', error: '無效的 URL 數據' });
           return;
         }
