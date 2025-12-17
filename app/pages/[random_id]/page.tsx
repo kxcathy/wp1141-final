@@ -21,6 +21,8 @@ export default function ListViewPage() {
   const [openTabsMessage, setOpenTabsMessage] = useState(''); // 開啟分頁的狀態訊息
   const [extensionAvailable, setExtensionAvailable] = useState<boolean | null>(null); // Extension 是否可用（null = 未檢測）
   const [extensionReady, setExtensionReady] = useState(false); // Extension content script 是否已準備好
+  const [openMode, setOpenMode] = useState<'current' | 'new'>('current'); // 開啟模式：目前視窗或新視窗
+  const [isOptionsOpen, setIsOptionsOpen] = useState(false); // 下拉選單是否開啟
 
   // 偵測是否為 Chrome 瀏覽器
   useEffect(() => {
@@ -89,6 +91,24 @@ export default function ListViewPage() {
       clearTimeout(timeout);
     };
   }, []); // 移除 extensionReady 依賴，只在組件掛載時執行一次
+
+  // 處理點擊外部關閉下拉選單
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target as HTMLElement;
+      if (!target.closest(`.${styles.openListControl}`)) {
+        setIsOptionsOpen(false);
+      }
+    };
+
+    if (isOptionsOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [isOptionsOpen]);
 
   // 檢查清單狀態的函數
   const checkListStatus = useCallback(async (showLoading = false) => {
@@ -393,13 +413,67 @@ export default function ListViewPage() {
     return [];
   }, []);
 
+  // 從清單中提取所有 URL 和群組資訊（支援新舊結構）
+  // 返回格式：Array<{ url: string; groupId: string | null; groupName: string | null; groupColor: string | null }>
+  const getAllUrlsWithGroups = useCallback((list: SharedList): Array<{
+    url: string;
+    groupId: string | null;
+    groupName: string | null;
+    groupColor: string | null;
+  }> => {
+    const result: Array<{
+      url: string;
+      groupId: string | null;
+      groupName: string | null;
+      groupColor: string | null;
+    }> = [];
+
+    // 使用 buildVisualOrder 來獲取正確的視覺順序
+    const visualOrder = buildVisualOrder(list);
+
+    // 按照視覺順序提取 URL 和群組資訊
+    visualOrder.forEach((unit) => {
+      if (unit.type === 'ungrouped') {
+        // 未分組的分頁
+        const tabs = unit.data as WebsiteItem[];
+        tabs.forEach((tab) => {
+          if (tab.url && tab.url.trim()) {
+            result.push({
+              url: tab.url,
+              groupId: null,
+              groupName: null,
+              groupColor: null,
+            });
+          }
+        });
+      } else if (unit.type === 'group') {
+        // 群組中的分頁
+        const group = unit.data as TabGroup;
+        if (group.tabs && Array.isArray(group.tabs)) {
+          group.tabs.forEach((tab) => {
+            if (tab.url && tab.url.trim()) {
+              result.push({
+                url: tab.url,
+                groupId: group.id,
+                groupName: group.name || '未命名群組',
+                groupColor: group.color || 'grey',
+              });
+            }
+          });
+        }
+      }
+    });
+
+    return result;
+  }, [buildVisualOrder]);
+
   // 一鍵開啟所有分頁（僅 Chrome）
   const handleOpenAllTabs = async () => {
     if (!list || !isChrome || isOpeningTabs) return;
 
-    const urls = getAllUrls(list);
+    const urlsWithGroups = getAllUrlsWithGroups(list);
 
-    if (urls.length === 0) {
+    if (urlsWithGroups.length === 0) {
       setOpenTabsMessage('清單中沒有網站');
       setTimeout(() => setOpenTabsMessage(''), 3000);
       return;
@@ -418,13 +492,13 @@ export default function ListViewPage() {
 
     // 透過 window.postMessage 發送訊息給 content script
     try {
-      console.log('[handleOpenAllTabs] 準備發送訊息，URL 數量:', urls.length, urls);
+      console.log('[handleOpenAllTabs] 準備發送訊息，分頁數量:', urlsWithGroups.length, '開啟模式:', openMode, urlsWithGroups);
       
       window.postMessage(
         {
           type: 'TAB_ORGANIZER_OPEN_TABS',
-          urls: urls,
-          openInNewWindow: false
+          urlsWithGroups: urlsWithGroups,
+          openInNewWindow: openMode === 'new'
         },
         window.location.origin
       );
@@ -582,13 +656,59 @@ export default function ListViewPage() {
         {/* 操作按鈕 */}
         {isChrome && totalTabCount > 0 && (
           <div className={styles.actions}>
-            <button 
-              onClick={handleOpenAllTabs} 
-              className={styles.openAllButton}
-              disabled={isOpeningTabs || extensionAvailable === false}
-            >
-              {isOpeningTabs ? '⏳ 正在開啟分頁...' : '🚀 一鍵開啟所有分頁'}
-            </button>
+            <div className={styles.openListControl}>
+              <button 
+                onClick={() => setIsOptionsOpen(!isOptionsOpen)}
+                className={styles.openAllButton}
+                disabled={isOpeningTabs || extensionAvailable === false}
+              >
+                {isOpeningTabs ? (
+                  '⏳ 正在開啟分頁...'
+                ) : (
+                  <>
+                    🚀 一鍵開啟所有分頁
+                    <span className={styles.openModeIndicator}>
+                      {openMode === 'current' ? '（目前視窗）' : '（新視窗）'}
+                    </span>
+                    <span className={styles.dropdownArrow}>▼</span>
+                  </>
+                )}
+              </button>
+              {isOptionsOpen && !isOpeningTabs && (
+                <div className={styles.openListOptions}>
+                  <button
+                    className={`${styles.openListOption} ${openMode === 'current' ? styles.active : ''}`}
+                    onClick={() => {
+                      setOpenMode('current');
+                      setIsOptionsOpen(false);
+                    }}
+                  >
+                    目前視窗
+                    {openMode === 'current' && ' ✓'}
+                  </button>
+                  <button
+                    className={`${styles.openListOption} ${openMode === 'new' ? styles.active : ''}`}
+                    onClick={() => {
+                      setOpenMode('new');
+                      setIsOptionsOpen(false);
+                    }}
+                  >
+                    新視窗
+                    {openMode === 'new' && ' ✓'}
+                  </button>
+                  <div className={styles.openListDivider} />
+                  <button
+                    className={styles.openListOption}
+                    onClick={() => {
+                      setIsOptionsOpen(false);
+                      handleOpenAllTabs();
+                    }}
+                  >
+                    立即開啟
+                  </button>
+                </div>
+              )}
+            </div>
             {openTabsMessage && (
               <div className={`${styles.openTabsMessage} ${
                 openTabsMessage.startsWith('✅') ? styles.success : 

@@ -2874,33 +2874,47 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       try {
         await ensureState();
         
-        const { urls, openInNewWindow } = message;
+        const { urls, urlsWithGroups, openInNewWindow } = message;
         
-        console.log('[open-tabs-from-web] 收到請求:', { urlsCount: urls?.length, openInNewWindow });
+        // 向後兼容：如果收到舊格式（只有 urls），轉換為新格式
+        let urlsWithGroupsData = urlsWithGroups;
+        if (!urlsWithGroupsData && urls && Array.isArray(urls)) {
+          urlsWithGroupsData = urls.map(url => ({
+            url: url,
+            groupId: null,
+            groupName: null,
+            groupColor: null
+          }));
+        }
         
-        // 驗證 urls 參數
-        if (!Array.isArray(urls) || urls.length === 0) {
-          safeSendResponse({ status: 'error', error: '無效的 URL 陣列' });
+        console.log('[open-tabs-from-web] 收到請求:', { 
+          urlsWithGroupsCount: urlsWithGroupsData?.length, 
+          openInNewWindow 
+        });
+        
+        // 驗證 urlsWithGroups 參數
+        if (!Array.isArray(urlsWithGroupsData) || urlsWithGroupsData.length === 0) {
+          safeSendResponse({ status: 'error', error: '無效的 URL 數據' });
           return;
         }
 
         // 驗證 URL 格式（基本檢查）
-        const validUrls = urls.filter(url => {
-          if (typeof url !== 'string' || !url.trim()) {
+        const validUrlsWithGroups = urlsWithGroupsData.filter(item => {
+          if (!item || typeof item.url !== 'string' || !item.url.trim()) {
             return false;
           }
           // 基本 URL 格式檢查
           try {
-            new URL(url);
+            new URL(item.url);
             return true;
           } catch {
             return false;
           }
         });
 
-        console.log('[open-tabs-from-web] 有效 URL 數量:', validUrls.length);
+        console.log('[open-tabs-from-web] 有效 URL 數量:', validUrlsWithGroups.length);
 
-        if (validUrls.length === 0) {
+        if (validUrlsWithGroups.length === 0) {
           safeSendResponse({ status: 'error', error: '沒有有效的 URL' });
           return;
         }
@@ -2908,19 +2922,182 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         let openedCount = 0;
 
         if (openInNewWindow) {
-          // 在新視窗開啟所有分頁
-          chrome.windows.create({ url: validUrls }, (win) => {
-            const err = chrome.runtime.lastError;
-            if (err) {
-              safeSendResponse({ status: 'error', error: `無法建立新視窗: ${err.message}` });
-              return;
+          // 在新視窗開啟所有分頁（支援群組結構）
+          try {
+            const urlList = validUrlsWithGroups.map(item => item.url);
+            const firstUrl = urlList[0];
+            const restUrls = urlList.slice(1);
+
+            // 建立新視窗，使用第一個 URL
+            const win = await new Promise((resolve, reject) => {
+              chrome.windows.create({ 
+                url: firstUrl,
+                focused: true,
+                type: 'normal'
+              }, (w) => {
+                const err = chrome.runtime.lastError;
+                if (err) {
+                  reject(new Error(`無法建立新視窗: ${err.message}`));
+                  return;
+                }
+                resolve(w);
+              });
+            });
+
+            // 取得第一個分頁
+            const firstTab = await new Promise((resolve) => {
+              chrome.tabs.query({ windowId: win.id, active: true }, (tabs) => {
+                resolve(tabs[0]);
+              });
+            });
+
+            const createdTabsWithInfo = [];
+            if (firstTab) {
+              createdTabsWithInfo.push({
+                tab: firstTab,
+                groupId: validUrlsWithGroups[0]?.groupId || null,
+                groupName: validUrlsWithGroups[0]?.groupName || null,
+                groupColor: validUrlsWithGroups[0]?.groupColor || null
+              });
+              openedCount++;
             }
-            openedCount = validUrls.length;
-            console.log('[open-tabs-from-web] 在新視窗開啟了', openedCount, '個分頁');
+
+            // 建立其餘分頁
+            for (let i = 0; i < restUrls.length; i++) {
+              const url = restUrls[i];
+              const urlInfo = validUrlsWithGroups[i + 1];
+              
+              const tab = await new Promise((resolve, reject) => {
+                chrome.tabs.create({ 
+                  windowId: win.id, 
+                  url: url, 
+                  active: false 
+                }, (t) => {
+                  const err = chrome.runtime.lastError;
+                  if (err) {
+                    reject(new Error(`無法建立分頁: ${err.message}`));
+                    return;
+                  }
+                  resolve(t);
+                });
+              });
+              
+              createdTabsWithInfo.push({
+                tab: tab,
+                groupId: urlInfo?.groupId || null,
+                groupName: urlInfo?.groupName || null,
+                groupColor: urlInfo?.groupColor || null
+              });
+              openedCount++;
+
+              // 添加小延遲以避免 API 競態條件
+              await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+
+            // 等待所有分頁建立完成
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+
+            // 建立群組映射
+            const groupMap = new Map();
+            for (const item of createdTabsWithInfo) {
+              const currentTab = await new Promise((resolve) => {
+                chrome.tabs.get(item.tab.id, resolve);
+              });
+              
+              if (!currentTab || currentTab.windowId !== win.id) {
+                continue;
+              }
+              
+              if (item.groupId) {
+                if (!groupMap.has(item.groupId)) {
+                  groupMap.set(item.groupId, {
+                    name: item.groupName,
+                    color: item.groupColor || 'grey',
+                    tabIds: []
+                  });
+                }
+                groupMap.get(item.groupId).tabIds.push(currentTab.id);
+              }
+            }
+
+            // 確保視窗處於焦點狀態
+            await new Promise((resolve) => {
+              chrome.windows.update(win.id, { focused: true }, resolve);
+            });
+            await new Promise((resolve) => setTimeout(resolve, 500));
+
+            // 建立群組
+            const groupEntries = Array.from(groupMap.entries());
+            for (let i = 0; i < groupEntries.length; i++) {
+              const [groupId, groupInfo] = groupEntries[i];
+              if (groupInfo.tabIds.length === 0) continue;
+              
+              try {
+                // 確認所有分頁都在新視窗中
+                const tabDetails = await Promise.all(
+                  groupInfo.tabIds.map(id => 
+                    new Promise((resolve) => chrome.tabs.get(id, resolve))
+                  )
+                );
+                
+                const allInNewWindow = tabDetails.every(t => t && t.windowId === win.id);
+                if (!allInNewWindow) {
+                  // 如果有分頁不在新視窗，移動它們
+                  for (const tab of tabDetails) {
+                    if (tab.windowId !== win.id) {
+                      await new Promise((resolve) => {
+                        chrome.tabs.move(tab.id, { windowId: win.id, index: -1 }, resolve);
+                      });
+                    }
+                  }
+                  await new Promise((resolve) => setTimeout(resolve, 300));
+                }
+                
+                const tabIdsToGroup = tabDetails.map(t => t.id);
+                
+                const chromeGroupId = await new Promise((resolve, reject) => {
+                  chrome.tabs.group({ tabIds: tabIdsToGroup }, (id) => {
+                    const err = chrome.runtime.lastError;
+                    if (err) {
+                      reject(err);
+                      return;
+                    }
+                    resolve(id);
+                  });
+                });
+                
+                // 等待群組創建完成後再更新
+                await new Promise((resolve) => setTimeout(resolve, 300));
+                
+                await new Promise((resolve) => {
+                  chrome.tabGroups.update(chromeGroupId, {
+                    title: groupInfo.name,
+                    color: groupInfo.color
+                  }, resolve);
+                });
+
+                // 如果不是最後一個群組，添加額外延遲
+                if (i < groupEntries.length - 1) {
+                  await new Promise((resolve) => setTimeout(resolve, 200));
+                }
+              } catch (error) {
+                console.error(`[open-tabs-from-web] 建立群組失敗 (groupId: ${groupId}):`, error);
+                // 繼續處理其他群組
+              }
+            }
+            
+            console.log('[open-tabs-from-web] 在新視窗開啟了', openedCount, '個分頁，群組數量:', groupEntries.length);
             safeSendResponse({ status: 'ok', count: openedCount });
-          });
+          } catch (newWindowError) {
+            console.error('[open-tabs-from-web] 在新視窗開啟分頁時發生錯誤:', newWindowError);
+            safeSendResponse({ 
+              status: 'error', 
+              error: `在新視窗開啟分頁時發生錯誤: ${newWindowError.message}`,
+              count: openedCount
+            });
+          }
         } else {
-          // 在目前視窗開啟分頁（背景分頁）
+          // 在目前視窗開啟分頁（支援群組結構）
           try {
             const win = await new Promise((resolve, reject) => {
               chrome.windows.getCurrent({ populate: false }, (win) => {
@@ -2933,29 +3110,88 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               });
             });
 
-            console.log('[open-tabs-from-web] 開始逐個建立分頁，目標視窗 ID:', win.id);
+            console.log('[open-tabs-from-web] 開始建立分頁（支援群組），目標視窗 ID:', win.id);
 
-            // 逐個建立分頁
-            for (let i = 0; i < validUrls.length; i++) {
-              const url = validUrls[i];
-              console.log(`[open-tabs-from-web] 正在建立分頁 ${i + 1}/${validUrls.length}:`, url);
-              
-              await new Promise((tabResolve, tabReject) => {
-                chrome.tabs.create({ windowId: win.id, url, active: false }, (tab) => {
+            // 步驟 1：建立所有分頁
+            const createdTabs = [];
+            for (const item of validUrlsWithGroups) {
+              const tab = await new Promise((tabResolve, tabReject) => {
+                chrome.tabs.create({ windowId: win.id, url: item.url, active: false }, (t) => {
                   const tabErr = chrome.runtime.lastError;
                   if (tabErr) {
                     console.error(`[open-tabs-from-web] 建立分頁失敗:`, tabErr);
                     tabReject(new Error(`無法建立分頁: ${tabErr.message}`));
                     return;
                   }
-                  openedCount++;
-                  console.log(`[open-tabs-from-web] 成功建立分頁 ${openedCount}/${validUrls.length}`);
-                  tabResolve(tab);
+                  tabResolve(t);
                 });
               });
+              createdTabs.push({
+                tab,
+                groupId: item.groupId,
+                groupName: item.groupName,
+                groupColor: item.groupColor,
+              });
+              openedCount++;
+            }
+
+            // 等待所有分頁建立完成
+            await new Promise((resolve) => setTimeout(resolve, 500));
+
+            // 步驟 2：建立群組映射
+            const groupMap = new Map();
+            createdTabs.forEach((item) => {
+              if (item.groupId) {
+                if (!groupMap.has(item.groupId)) {
+                  groupMap.set(item.groupId, {
+                    name: item.groupName,
+                    color: item.groupColor || 'grey',
+                    tabIds: []
+                  });
+                }
+                groupMap.get(item.groupId).tabIds.push(item.tab.id);
+              }
+            });
+
+            // 步驟 3：建立群組
+            const groupEntries = Array.from(groupMap.entries());
+            for (let i = 0; i < groupEntries.length; i++) {
+              const [groupId, groupInfo] = groupEntries[i];
+              if (groupInfo.tabIds.length > 0) {
+                try {
+                  const chromeGroupId = await new Promise((groupResolve, groupReject) => {
+                    chrome.tabs.group({ tabIds: groupInfo.tabIds }, (id) => {
+                      const err = chrome.runtime.lastError;
+                      if (err) {
+                        groupReject(err);
+                        return;
+                      }
+                      groupResolve(id);
+                    });
+                  });
+
+                  // 等待群組創建完成後再更新（避免競態條件）
+                  await new Promise((resolve) => setTimeout(resolve, 300));
+
+                  await new Promise((updateResolve) => {
+                    chrome.tabGroups.update(chromeGroupId, {
+                      title: groupInfo.name,
+                      color: groupInfo.color
+                    }, updateResolve);
+                  });
+
+                  // 如果不是最後一個群組，添加額外延遲以確保 Chrome API 完全處理完成
+                  if (i < groupEntries.length - 1) {
+                    await new Promise((resolve) => setTimeout(resolve, 200));
+                  }
+                } catch (error) {
+                  console.error(`[open-tabs-from-web] 建立群組失敗 (groupId: ${groupId}):`, error);
+                  // 繼續處理其他群組，不中斷整個流程
+                }
+              }
             }
             
-            console.log('[open-tabs-from-web] 所有分頁建立完成，共', openedCount, '個');
+            console.log('[open-tabs-from-web] 所有分頁建立完成，共', openedCount, '個，群組數量:', groupEntries.length);
             safeSendResponse({ status: 'ok', count: openedCount });
           } catch (tabError) {
             console.error('[open-tabs-from-web] 發生錯誤:', tabError);

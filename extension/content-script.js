@@ -25,13 +25,39 @@
 
     // 只處理特定類型的消息
     if (event.data && event.data.type === 'TAB_ORGANIZER_OPEN_TABS') {
-      const { urls, openInNewWindow } = event.data;
+      const { urls, urlsWithGroups, openInNewWindow } = event.data;
+
+      // 向後兼容：如果收到舊格式（只有 urls），轉換為新格式
+      let urlsWithGroupsData = urlsWithGroups;
+      if (!urlsWithGroupsData && urls && Array.isArray(urls)) {
+        // 將舊格式的 urls 陣列轉換為新格式（所有分頁都視為未分組）
+        urlsWithGroupsData = urls.map(url => ({
+          url: url,
+          groupId: null,
+          groupName: null,
+          groupColor: null
+        }));
+      }
+
+      // 驗證數據格式
+      if (!urlsWithGroupsData || !Array.isArray(urlsWithGroupsData) || urlsWithGroupsData.length === 0) {
+        // 如果數據無效，發送回錯誤訊息
+        window.postMessage(
+          {
+            type: 'TAB_ORGANIZER_RESPONSE',
+            success: false,
+            data: { status: 'error', error: '無效的 URL 數據' }
+          },
+          window.location.origin
+        );
+        return;
+      }
 
       // 轉發給 background script
       chrome.runtime.sendMessage(
         {
           type: 'open-tabs-from-web',
-          urls: urls,
+          urlsWithGroups: urlsWithGroupsData,
           openInNewWindow: openInNewWindow || false
         },
         (response) => {
