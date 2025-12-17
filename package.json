@@ -13,6 +13,7 @@
     "test:tracking:local": "node scripts/test-tracking-api.js http://localhost:3000",
     "check:mongodb": "node scripts/check-mongodb-connection.js",
     "diagnose:mongodb": "node scripts/diagnose-mongodb-uri.js",
+    "cleanup:demo": "node scripts/cleanup-demo-data.js",
     "test:expired": "node scripts/create-expired-list.js",
     "test:expired:5min": "node scripts/create-expired-list.js http://localhost:3000 5",
     "test:duration": "node scripts/test-duration-format.js"

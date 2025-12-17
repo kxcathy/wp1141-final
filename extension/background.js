@@ -14,8 +14,9 @@ const STASH_LIST_ID = '__stash__';
 const TELEMETRY_API_BASE = 'https://wp1141-final.vercel.app/api';
 const TELEMETRY_USER_ID_KEY = 'telemetryUserId';
 const TELEMETRY_LAST_PING_KEY = 'telemetryLastPing';
-// 心跳間隔：目前設定為 6 小時
-const TELEMETRY_HEARTBEAT_INTERVAL_MS = 6 * 60 * 60 * 1000;
+// 心跳間隔：目前設定為 30 秒（評分期間即時觀察用）
+// 之後若使用者變多，建議改回 1 小時以上，降低後端負載。
+const TELEMETRY_HEARTBEAT_INTERVAL_MS = 30 * 1000;
 
 // ============================================================================
 // 父清單追蹤機制 (Parent List Tracking)
