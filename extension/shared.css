@@ -1116,6 +1116,36 @@ button:disabled {
   color: #b91c1c;
 }
 
+.move-to-list-button {
+  background: transparent;
+  color: #64748b;
+  padding: 0;
+  cursor: pointer;
+  font-size: 0.9rem;
+  line-height: 1.2;
+  flex-shrink: 0;
+  transition: color 0.2s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+}
+
+.move-to-list-button svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+
+.move-to-list-button:hover {
+  color: #2563eb;
+}
+
+.move-to-list-button:active {
+  color: #1d4ed8;
+}
+
 .share-controls {
   margin-top: 8px;
   padding: 10px;

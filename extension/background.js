@@ -2393,6 +2393,114 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === 'move-item-to-list') {
+    ensureState().then(async () => {
+      try {
+        const { sourceListId, targetListId, itemType, location, groupId, group } = message;
+        
+        const sourceList = lists.find((l) => l.id === sourceListId);
+        const targetList = lists.find((l) => l.id === targetListId);
+        
+        if (!sourceList || !targetList) {
+          sendResponse({ status: 'error', message: '找不到清單' });
+          return;
+        }
+        
+        // 確保來源清單有 items 陣列（如果沒有，進行遷移）
+        if (!sourceList.items || !Array.isArray(sourceList.items)) {
+          const migratedSourceList = migrateToNewStructure(sourceList);
+          sourceList.items = migratedSourceList.items || [];
+        }
+        
+        // 確保目標清單有 items 陣列
+        if (!targetList.items || !Array.isArray(targetList.items)) {
+          const migratedTargetList = migrateToNewStructure(targetList);
+          targetList.items = migratedTargetList.items || [];
+        }
+        
+        if (itemType === 'tab') {
+          // 移動分頁
+          if (!location) {
+            sendResponse({ status: 'error', message: '缺少位置資訊' });
+            return;
+          }
+          
+          // 從來源清單獲取分頁
+          const tabResult = getTabByLocation(sourceList, location);
+          if (!tabResult || !tabResult.tab) {
+            sendResponse({ status: 'error', message: '找不到分頁' });
+            return;
+          }
+          
+          const tab = tabResult.tab;
+          
+          // 從來源清單移除分頁
+          const removeResult = removeTabByLocation(sourceList, location);
+          if (!removeResult.removed) {
+            sendResponse({ status: 'error', message: '無法從來源清單移除分頁' });
+            return;
+          }
+          
+          // 在目標清單的 items 最後，建立新的 ungroup item，並放入分頁
+          const newUngroupItem = {
+            type: 'ungroup',
+            id: generateListId(),
+            pinned: false,
+            tabs: [tab]
+          };
+          targetList.items.push(newUngroupItem);
+          
+        } else if (itemType === 'group') {
+          // 移動群組
+          if (!groupId) {
+            sendResponse({ status: 'error', message: '缺少群組 ID' });
+            return;
+          }
+          
+          // 從來源清單找到群組 item
+          let groupItem = null;
+          let groupItemIndex = -1;
+          
+          // 確保 sourceList.items 存在（已經在上面確保了）
+          for (let i = 0; i < sourceList.items.length; i++) {
+            if (sourceList.items[i].type === 'group' && sourceList.items[i].id === groupId) {
+              groupItem = sourceList.items[i];
+              groupItemIndex = i;
+              break;
+            }
+          }
+          
+          if (!groupItem) {
+            sendResponse({ status: 'error', message: '找不到群組' });
+            return;
+          }
+          
+          // 從來源清單移除群組 item
+          sourceList.items.splice(groupItemIndex, 1);
+          
+          // 直接加入目標清單 items 最後
+          targetList.items.push(groupItem);
+        } else {
+          sendResponse({ status: 'error', message: '無效的項目類型' });
+          return;
+        }
+        
+        // 保存狀態
+        await saveState();
+        
+        sendResponse({
+          status: 'ok',
+          lists: lists,
+          currentListId: currentListId
+        });
+      } catch (error) {
+        console.error('移動項目失敗:', error);
+        sendResponse({ status: 'error', message: error.message || '無法移動項目' });
+      }
+    });
+    return true;
+  }
+
   if (message?.type === 'mark-shared-info') {
     ensureState().then(() => {
       const { listId, sharedInfo } = message;

@@ -4807,6 +4807,7 @@ function createSVGIcon(svgPath, fillColor = 'currentColor') {
     'public/add.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M440-440H200v-80h240v-240h80v240h240v80H520v240h-80v-240Z"/></svg>',
     'public/manager.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M160-240v-480 480Zm0 80q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h240l80 80h320q33 0 56.5 23.5T880-640v132q-19-8-39.5-10.5t-40.5.5v-122H447l-80-80H160v480h324l-4 4v76H160Zm400 80v-123l221-220q9-9 20-13t22-4q12 0 23 4.5t20 13.5l37 37q8 9 12.5 20t4.5 22q0 11-4 22.5T903-300L683-80H560Zm300-263-37-37 37 37ZM620-140h38l121-122-18-19-19-18-122 121v38Zm141-141-19-18 37 37-18-19Z"/></svg>',
     'public/color.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M346-140 100-386q-10-10-15-22t-5-25q0-13 5-25t15-22l230-229-106-106 62-65 400 400q10 10 14.5 22t4.5 25q0 13-4.5 25T686-386L440-140q-10 10-22 15t-25 5q-13 0-25-5t-22-15Zm47-506L179-432h428L393-646Zm399 526q-36 0-61-25.5T706-208q0-27 13.5-51t30.5-47l42-54 44 54q16 23 30 47t14 51q0 37-26 62.5T792-120Z"/></svg>',
+    'public/move_to_list.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M806-440H320v-80h486l-62-62 56-58 160 160-160 160-56-58 62-62ZM600-600v-160H200v560h400v-160h80v160q0 33-23.5 56.5T600-120H200q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h400q33 0 56.5 23.5T680-760v160h-80Z"/></svg>',
     'public/open.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h280v80H200v560h560v-280h80v280q0 33-23.5 56.5T760-120H200Zm188-212-56-56 372-372H560v-80h280v280h-80v-144L388-332Z"/></svg>',
     'public/delete_duplicate.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="m840-234-80-80v-326H560v-200H320v86l-80-80v-6q0-33 23.5-56.5T320-920h280l240 240v446Zm-520-46h248L320-528v248ZM820-28 648-200H320q-33 0-56.5-23.5T240-280v-328L28-820l56-56L876-84l-56 56ZM540-577Zm-96 173ZM160-40q-33 0-56.5-23.5T80-120v-520h80v520h480v80H160Z"/></svg>',
     'public/merge.svg': '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="' + fillColor + '"><path d="m256-120-56-56 193-194q23-23 35-52t12-61v-204l-64 63-56-56 160-160 160 160-56 56-64-63v204q0 32 12 61t35 52l193 194-56 56-224-224-224 224Z"/></svg>'
@@ -6060,6 +6061,30 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
     const colorSelect = createGroupColorSelect(listId, group, groupDiv);
     groupHeader.appendChild(colorSelect);
     
+    // 添加移動至其他清單按鈕
+    const moveToListButton = document.createElement('button');
+    moveToListButton.type = 'button';
+    moveToListButton.className = 'move-to-list-button';
+    moveToListButton.setAttribute('aria-label', '移動至其他清單');
+    moveToListButton.title = '移動至其他清單';
+    
+    // 使用 SVG icon
+    const moveIcon = createSVGIcon('public/move_to_list.svg');
+    if (moveIcon) {
+      moveToListButton.appendChild(moveIcon);
+    } else {
+      moveToListButton.textContent = '📋'; // 後備方案
+    }
+    moveToListButton.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      showMoveToListModal(listId, {
+        type: 'group',
+        groupId: group.id,
+        group: group
+      });
+    });
+    groupHeader.appendChild(moveToListButton);
+    
     const deleteButton = document.createElement('button');
     deleteButton.type = 'button';
     deleteButton.className = 'delete-button';
@@ -6400,6 +6425,63 @@ function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList, isLastT
     });
     titleRow.appendChild(noteButton);
   }
+  
+  // 移動至其他清單按鈕
+  const moveToListButton = document.createElement('button');
+  moveToListButton.type = 'button';
+  moveToListButton.className = 'move-to-list-button';
+  moveToListButton.setAttribute('aria-label', '移動至其他清單');
+  moveToListButton.title = '移動至其他清單';
+  
+  // 使用 SVG icon
+  const moveIcon = createSVGIcon('public/move_to_list.svg');
+  if (moveIcon) {
+    moveToListButton.appendChild(moveIcon);
+  } else {
+    moveToListButton.textContent = '📋'; // 後備方案
+  }
+  moveToListButton.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    
+    // 構建 location 對象（包含 tabUrl 和 itemId 以便可靠匹配）
+    const location = groupId && groupId !== 'ungrouped' && groupId !== null
+      ? {
+          locationType: 'group',
+          groupId: groupId,
+          groupIndex: groupIndex,
+          tabIndex: tabIndex,
+          tabUrl: tab.url
+        }
+      : {
+          locationType: 'ungrouped',
+          groupId: null,
+          groupIndex: null,
+          tabIndex: tabIndex,
+          tabUrl: tab.url,
+          itemId: null
+        };
+    
+    // 如果是未分組分頁，查找對應的 itemId
+    if (location.locationType === 'ungrouped') {
+      const list = allLists.find(l => l.id === listId);
+      if (list && list.items) {
+        const itemResult = list.items.find(item => 
+          item.type === 'ungroup' && item.tabs && item.tabs.length > 0 && item.tabs[0].url === tab.url
+        );
+        if (itemResult) {
+          location.itemId = itemResult.id;
+        }
+      }
+    }
+    
+    showMoveToListModal(listId, {
+      type: 'tab',
+      tab: tab,
+      groupId: groupId,
+      location: location
+    });
+  });
+  titleRow.appendChild(moveToListButton);
   
   // 刪除按鈕
   const deleteButton = document.createElement('button');
@@ -6933,6 +7015,41 @@ function renderTabsForList(list, isCurrentList = false) {
       });
       titleRow.appendChild(noteButton);
     }
+    
+    // 移動至其他清單按鈕
+    const moveToListButton = document.createElement('button');
+    moveToListButton.type = 'button';
+    moveToListButton.className = 'move-to-list-button';
+    moveToListButton.setAttribute('aria-label', '移動至其他清單');
+    moveToListButton.title = '移動至其他清單';
+    
+    // 使用 SVG icon
+    const moveIcon = createSVGIcon('public/move_to_list.svg');
+    if (moveIcon) {
+      moveToListButton.appendChild(moveIcon);
+    } else {
+      moveToListButton.textContent = '📋'; // 後備方案
+    }
+    moveToListButton.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      
+      // renderTabsForList 處理的是舊格式未分組分頁
+      const location = {
+        locationType: 'ungrouped',
+        groupId: null,
+        groupIndex: null,
+        tabIndex: index,
+        tabUrl: tab.url // 添加 tabUrl 以便可靠匹配
+      };
+      
+      showMoveToListModal(listId, {
+        type: 'tab',
+        tab: tab,
+        groupId: null,
+        location: location
+      });
+    });
+    titleRow.appendChild(moveToListButton);
     
     // 刪除按鈕
     const deleteButton = document.createElement('button');
@@ -8497,6 +8614,267 @@ function showMergeListModal(sourceListId) {
   // 添加到頁面
   overlay.appendChild(modal);
   document.body.appendChild(overlay);
+}
+
+// 顯示移動至其他清單彈出視窗
+function showMoveToListModal(sourceListId, itemInfo) {
+  // 如果已經有彈出視窗，先移除
+  const existingModal = document.querySelector('.merge-list-modal');
+  if (existingModal) {
+    existingModal.closest('.modal-overlay')?.remove();
+  }
+
+  // 取得來源清單
+  const sourceList = allLists.find((l) => l.id === sourceListId);
+  if (!sourceList) {
+    showStatus('找不到來源清單', 'error');
+    return;
+  }
+
+  // 取得要移動的項目名稱
+  let itemName = '';
+  if (itemInfo.type === 'group') {
+    itemName = itemInfo.group?.name || '未命名群組';
+  } else if (itemInfo.type === 'tab') {
+    itemName = itemInfo.tab?.title || itemInfo.tab?.url || '未命名分頁';
+  }
+
+  // 過濾出可移動到的清單（排除暫存清單和來源清單本身）
+  const availableLists = allLists.filter((list) => {
+    return !isStashList(list) && list.id !== sourceListId;
+  });
+
+  if (availableLists.length === 0) {
+    showStatus('沒有可移動到的清單', 'info');
+    return;
+  }
+
+  // 建立遮罩層
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+
+  // 建立彈出視窗
+  const modal = document.createElement('div');
+  modal.className = 'merge-list-modal';
+
+  // 標題行（標題和說明文字在同一行）
+  const titleRow = document.createElement('div');
+  titleRow.className = 'modal-title-row';
+  titleRow.style.display = 'flex';
+  titleRow.style.justifyContent = 'space-between';
+  titleRow.style.alignItems = 'center';
+  titleRow.style.marginBottom = '16px';
+  
+  const title = document.createElement('h3');
+  title.className = 'modal-title';
+  title.textContent = '移動至其他清單';
+  title.style.margin = '0';
+  titleRow.appendChild(title);
+
+  // 說明文字（顯示要移動的項目名稱）
+  const description = document.createElement('div');
+  description.className = 'modal-description';
+  description.textContent = itemName;
+  description.style.margin = '0';
+  description.style.padding = '4px 8px';
+  description.style.background = '#eff6ff';
+  description.style.borderRadius = '4px';
+  description.style.fontSize = '0.9rem';
+  description.style.color = '#1e40af';
+  titleRow.appendChild(description);
+  
+  modal.appendChild(titleRow);
+
+  // 清單選項容器
+  const listsContainer = document.createElement('div');
+  listsContainer.className = 'merge-list-options';
+
+  let selectedTargetId = null;
+
+  // 操作按鈕容器（先建立按鈕，以便在事件處理器中引用）
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+
+  const moveButton = document.createElement('button');
+  moveButton.type = 'button';
+  moveButton.className = 'modal-button modal-button-primary';
+  moveButton.textContent = '移動';
+  moveButton.title = '將項目移動到選中的清單';
+  moveButton.disabled = true;
+  moveButton.addEventListener('click', async () => {
+    if (selectedTargetId) {
+      await handleMoveToOtherList(sourceListId, selectedTargetId, itemInfo);
+      closeModal();
+    }
+  });
+
+  const cancelButton = document.createElement('button');
+  cancelButton.type = 'button';
+  cancelButton.className = 'modal-button modal-button-cancel';
+  cancelButton.textContent = '取消';
+  cancelButton.title = '取消移動';
+
+  // 顯示每個可移動到的清單
+  availableLists.forEach((list) => {
+    const listItem = document.createElement('div');
+    listItem.className = 'merge-list-item';
+
+    const listName = document.createElement('div');
+    listName.className = 'merge-list-item-name';
+    listName.textContent = list.name || '未命名清單';
+    listItem.appendChild(listName);
+
+    const listInfo = document.createElement('div');
+    listInfo.className = 'merge-list-item-info';
+    
+    // 計算群組數量和分頁數量
+    let groupCount = 0;
+    let totalTabCount = 0;
+    
+    // 優先使用新結構 items
+    if (list.items && Array.isArray(list.items)) {
+      list.items.forEach((item) => {
+        if (item.type === 'group') {
+          groupCount++;
+          if (item.tabs && Array.isArray(item.tabs)) {
+            totalTabCount += item.tabs.length;
+          }
+        } else if (item.type === 'ungroup') {
+          if (item.tabs && Array.isArray(item.tabs) && item.tabs.length > 0) {
+            totalTabCount += item.tabs.length;
+          }
+        }
+      });
+    }
+    
+    // 向後兼容：檢查舊結構
+    if (groupCount === 0 && totalTabCount === 0) {
+      // 檢查 ungroupedTabs
+      if (list.ungroupedTabs && Array.isArray(list.ungroupedTabs)) {
+        totalTabCount += list.ungroupedTabs.length;
+      }
+      
+      // 計算所有群組中的分頁數量
+      if (list.groups && Array.isArray(list.groups)) {
+        list.groups.forEach((group) => {
+          groupCount++;
+          if (group.tabs && Array.isArray(group.tabs)) {
+            totalTabCount += group.tabs.length;
+          }
+        });
+      }
+      
+      // 向後相容：檢查更舊結構 list.tabs
+      if (totalTabCount === 0 && list.tabs && Array.isArray(list.tabs)) {
+        totalTabCount = list.tabs.length;
+      }
+    }
+    
+    // 顯示格式：X個群組、X個分頁
+    const infoParts = [];
+    if (groupCount > 0) {
+      infoParts.push(`${groupCount} 個群組`);
+    }
+    infoParts.push(`${totalTabCount} 個分頁`);
+    listInfo.textContent = infoParts.join('、');
+    
+    listItem.appendChild(listInfo);
+
+    // 點擊選擇清單
+    listItem.addEventListener('click', () => {
+      // 移除其他項目的選中狀態
+      listsContainer.querySelectorAll('.merge-list-item').forEach((item) => {
+        item.classList.remove('selected');
+      });
+      // 標記當前選中
+      listItem.classList.add('selected');
+      selectedTargetId = list.id;
+
+      // 啟用移動按鈕
+      moveButton.disabled = false;
+    });
+
+    listsContainer.appendChild(listItem);
+  });
+
+  modal.appendChild(listsContainer);
+
+  // 設定取消按鈕的事件處理器
+  cancelButton.addEventListener('click', () => {
+    closeModal();
+  });
+
+  actions.appendChild(moveButton);
+  actions.appendChild(cancelButton);
+  modal.appendChild(actions);
+
+  // 關閉彈出視窗的函數
+  const closeModal = () => {
+    overlay.remove();
+    modal.remove();
+    document.removeEventListener('keydown', handleEscKey);
+  };
+
+  // 點擊遮罩層關閉
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) {
+      closeModal();
+    }
+  });
+
+  // ESC 鍵關閉
+  const handleEscKey = (e) => {
+    if (e.key === 'Escape') {
+      closeModal();
+    }
+  };
+  document.addEventListener('keydown', handleEscKey);
+
+  // 添加到頁面
+  overlay.appendChild(modal);
+  document.body.appendChild(overlay);
+}
+
+// 處理移動至其他清單的邏輯
+async function handleMoveToOtherList(sourceListId, targetListId, itemInfo) {
+  try {
+    const response = await chrome.runtime.sendMessage({
+      type: 'move-item-to-list',
+      sourceListId: sourceListId,
+      targetListId: targetListId,
+      itemType: itemInfo.type,
+      location: itemInfo.location, // 用於分頁
+      groupId: itemInfo.groupId, // 用於群組
+      group: itemInfo.group // 用於群組
+    });
+    
+    if (response?.status === 'ok') {
+      // 更新清單資料
+      if (response.lists) {
+        allLists = response.lists;
+        if (response.currentListId !== undefined) {
+          currentListId = response.currentListId;
+        }
+      }
+      
+      // 顯示成功訊息
+      const itemName = itemInfo.type === 'group' 
+        ? (itemInfo.group?.name || '未命名群組')
+        : (itemInfo.tab?.title || itemInfo.tab?.url || '未命名分頁');
+      const targetList = allLists.find(l => l.id === targetListId);
+      const targetName = targetList?.name || '未命名清單';
+      
+      showStatus(`已將「${itemName}」移動至「${targetName}」`, 'success');
+      
+      // 重新渲染所有清單
+      await fetchAllLists(false);
+    } else {
+      throw new Error(response?.message || '移動失敗');
+    }
+  } catch (error) {
+    console.error('移動項目失敗:', error);
+    showStatus(error instanceof Error ? error.message : '無法移動項目', 'error');
+  }
 }
 
 // 處理合併清單的邏輯
