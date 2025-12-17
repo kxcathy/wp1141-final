@@ -4381,7 +4381,11 @@ async function togglePinForItem(listId, itemId, shouldPin) {
   // 保存變更
   await persistItemsOrder(listId, list.items);
   await fetchAllLists();
-  showToast('已重新排序', 'success');
+  
+  // 根據 item 類型和釘選狀態顯示不同的 toast 訊息
+  const itemType = item.type === 'group' ? '群組' : '分頁';
+  const action = shouldPin ? '已釘選' : '已取消釘選';
+  showToast(`${itemType}${action}`, 'success');
 }
 
 /**
