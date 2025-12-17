@@ -4549,11 +4549,13 @@ function renderShareInfo(resultEl, sharedInfo) {
     try {
       await navigator.clipboard.writeText(sharedInfo.shareUrl);
       copyButton.title = '已複製！';
+      showStatus('已複製分享清單網址', 'success');
       setTimeout(() => {
         copyButton.title = '複製網址';
       }, 1500);
     } catch {
       copyButton.title = '複製失敗';
+      showStatus('複製失敗', 'error');
       setTimeout(() => {
         copyButton.title = '複製網址';
       }, 1500);
@@ -6061,29 +6063,31 @@ function renderGroup(listId, group, groupIndex, isCurrentList) {
     const colorSelect = createGroupColorSelect(listId, group, groupDiv);
     groupHeader.appendChild(colorSelect);
     
-    // 添加移動至其他清單按鈕
-    const moveToListButton = document.createElement('button');
-    moveToListButton.type = 'button';
-    moveToListButton.className = 'move-to-list-button';
-    moveToListButton.setAttribute('aria-label', '移動至其他清單');
-    moveToListButton.title = '移動至其他清單';
-    
-    // 使用 SVG icon
-    const moveIcon = createSVGIcon('public/move_to_list.svg');
-    if (moveIcon) {
-      moveToListButton.appendChild(moveIcon);
-    } else {
-      moveToListButton.textContent = '📋'; // 後備方案
-    }
-    moveToListButton.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      showMoveToListModal(listId, {
-        type: 'group',
-        groupId: group.id,
-        group: group
+    // 添加移動至其他清單按鈕（僅在 page view 顯示）
+    if (isPageView) {
+      const moveToListButton = document.createElement('button');
+      moveToListButton.type = 'button';
+      moveToListButton.className = 'move-to-list-button';
+      moveToListButton.setAttribute('aria-label', '移動至其他清單');
+      moveToListButton.title = '移動至其他清單';
+      
+      // 使用 SVG icon
+      const moveIcon = createSVGIcon('public/move_to_list.svg');
+      if (moveIcon) {
+        moveToListButton.appendChild(moveIcon);
+      } else {
+        moveToListButton.textContent = '📋'; // 後備方案
+      }
+      moveToListButton.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        showMoveToListModal(listId, {
+          type: 'group',
+          groupId: group.id,
+          group: group
+        });
       });
-    });
-    groupHeader.appendChild(moveToListButton);
+      groupHeader.appendChild(moveToListButton);
+    }
     
     const deleteButton = document.createElement('button');
     deleteButton.type = 'button';
@@ -6351,13 +6355,14 @@ function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList, isLastT
       try {
         await navigator.clipboard.writeText(tab.url);
         copyButton.title = '已複製！';
-        // 顯示成功狀態（可選：暫時改變顏色或顯示勾選）
+        showStatus('已複製分頁網址', 'success');
         setTimeout(() => {
           copyButton.title = '複製網址';
         }, 1500);
       } catch (error) {
         console.error('複製失敗:', error);
         copyButton.title = '複製失敗';
+        showStatus('複製失敗', 'error');
         setTimeout(() => {
           copyButton.title = '複製網址';
         }, 1500);
@@ -6426,62 +6431,64 @@ function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList, isLastT
     titleRow.appendChild(noteButton);
   }
   
-  // 移動至其他清單按鈕
-  const moveToListButton = document.createElement('button');
-  moveToListButton.type = 'button';
-  moveToListButton.className = 'move-to-list-button';
-  moveToListButton.setAttribute('aria-label', '移動至其他清單');
-  moveToListButton.title = '移動至其他清單';
-  
-  // 使用 SVG icon
-  const moveIcon = createSVGIcon('public/move_to_list.svg');
-  if (moveIcon) {
-    moveToListButton.appendChild(moveIcon);
-  } else {
-    moveToListButton.textContent = '📋'; // 後備方案
-  }
-  moveToListButton.addEventListener('click', async (e) => {
-    e.stopPropagation();
+  // 移動至其他清單按鈕（僅在 page view 顯示）
+  if (isPageView) {
+    const moveToListButton = document.createElement('button');
+    moveToListButton.type = 'button';
+    moveToListButton.className = 'move-to-list-button';
+    moveToListButton.setAttribute('aria-label', '移動至其他清單');
+    moveToListButton.title = '移動至其他清單';
     
-    // 構建 location 對象（包含 tabUrl 和 itemId 以便可靠匹配）
-    const location = groupId && groupId !== 'ungrouped' && groupId !== null
-      ? {
-          locationType: 'group',
-          groupId: groupId,
-          groupIndex: groupIndex,
-          tabIndex: tabIndex,
-          tabUrl: tab.url
-        }
-      : {
-          locationType: 'ungrouped',
-          groupId: null,
-          groupIndex: null,
-          tabIndex: tabIndex,
-          tabUrl: tab.url,
-          itemId: null
-        };
-    
-    // 如果是未分組分頁，查找對應的 itemId
-    if (location.locationType === 'ungrouped') {
-      const list = allLists.find(l => l.id === listId);
-      if (list && list.items) {
-        const itemResult = list.items.find(item => 
-          item.type === 'ungroup' && item.tabs && item.tabs.length > 0 && item.tabs[0].url === tab.url
-        );
-        if (itemResult) {
-          location.itemId = itemResult.id;
+    // 使用 SVG icon
+    const moveIcon = createSVGIcon('public/move_to_list.svg');
+    if (moveIcon) {
+      moveToListButton.appendChild(moveIcon);
+    } else {
+      moveToListButton.textContent = '📋'; // 後備方案
+    }
+    moveToListButton.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      
+      // 構建 location 對象（包含 tabUrl 和 itemId 以便可靠匹配）
+      const location = groupId && groupId !== 'ungrouped' && groupId !== null
+        ? {
+            locationType: 'group',
+            groupId: groupId,
+            groupIndex: groupIndex,
+            tabIndex: tabIndex,
+            tabUrl: tab.url
+          }
+        : {
+            locationType: 'ungrouped',
+            groupId: null,
+            groupIndex: null,
+            tabIndex: tabIndex,
+            tabUrl: tab.url,
+            itemId: null
+          };
+      
+      // 如果是未分組分頁，查找對應的 itemId
+      if (location.locationType === 'ungrouped') {
+        const list = allLists.find(l => l.id === listId);
+        if (list && list.items) {
+          const itemResult = list.items.find(item => 
+            item.type === 'ungroup' && item.tabs && item.tabs.length > 0 && item.tabs[0].url === tab.url
+          );
+          if (itemResult) {
+            location.itemId = itemResult.id;
+          }
         }
       }
-    }
-    
-    showMoveToListModal(listId, {
-      type: 'tab',
-      tab: tab,
-      groupId: groupId,
-      location: location
+      
+      showMoveToListModal(listId, {
+        type: 'tab',
+        tab: tab,
+        groupId: groupId,
+        location: location
+      });
     });
-  });
-  titleRow.appendChild(moveToListButton);
+    titleRow.appendChild(moveToListButton);
+  }
   
   // 刪除按鈕
   const deleteButton = document.createElement('button');
@@ -6965,12 +6972,14 @@ function renderTabsForList(list, isCurrentList = false) {
         try {
           await navigator.clipboard.writeText(tab.url);
           copyButton.title = '已複製！';
+          showStatus('已複製分頁網址', 'success');
           setTimeout(() => {
             copyButton.title = '複製網址';
           }, 1500);
         } catch (error) {
           console.error('複製失敗:', error);
           copyButton.title = '複製失敗';
+          showStatus('複製失敗', 'error');
           setTimeout(() => {
             copyButton.title = '複製網址';
           }, 1500);
@@ -7016,40 +7025,42 @@ function renderTabsForList(list, isCurrentList = false) {
       titleRow.appendChild(noteButton);
     }
     
-    // 移動至其他清單按鈕
-    const moveToListButton = document.createElement('button');
-    moveToListButton.type = 'button';
-    moveToListButton.className = 'move-to-list-button';
-    moveToListButton.setAttribute('aria-label', '移動至其他清單');
-    moveToListButton.title = '移動至其他清單';
-    
-    // 使用 SVG icon
-    const moveIcon = createSVGIcon('public/move_to_list.svg');
-    if (moveIcon) {
-      moveToListButton.appendChild(moveIcon);
-    } else {
-      moveToListButton.textContent = '📋'; // 後備方案
-    }
-    moveToListButton.addEventListener('click', async (e) => {
-      e.stopPropagation();
+    // 移動至其他清單按鈕（僅在 page view 顯示）
+    if (isPageView) {
+      const moveToListButton = document.createElement('button');
+      moveToListButton.type = 'button';
+      moveToListButton.className = 'move-to-list-button';
+      moveToListButton.setAttribute('aria-label', '移動至其他清單');
+      moveToListButton.title = '移動至其他清單';
       
-      // renderTabsForList 處理的是舊格式未分組分頁
-      const location = {
-        locationType: 'ungrouped',
-        groupId: null,
-        groupIndex: null,
-        tabIndex: index,
-        tabUrl: tab.url // 添加 tabUrl 以便可靠匹配
-      };
-      
-      showMoveToListModal(listId, {
-        type: 'tab',
-        tab: tab,
-        groupId: null,
-        location: location
+      // 使用 SVG icon
+      const moveIcon = createSVGIcon('public/move_to_list.svg');
+      if (moveIcon) {
+        moveToListButton.appendChild(moveIcon);
+      } else {
+        moveToListButton.textContent = '📋'; // 後備方案
+      }
+      moveToListButton.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        
+        // renderTabsForList 處理的是舊格式未分組分頁
+        const location = {
+          locationType: 'ungrouped',
+          groupId: null,
+          groupIndex: null,
+          tabIndex: index,
+          tabUrl: tab.url // 添加 tabUrl 以便可靠匹配
+        };
+        
+        showMoveToListModal(listId, {
+          type: 'tab',
+          tab: tab,
+          groupId: null,
+          location: location
+        });
       });
-    });
-    titleRow.appendChild(moveToListButton);
+      titleRow.appendChild(moveToListButton);
+    }
     
     // 刪除按鈕
     const deleteButton = document.createElement('button');
@@ -10997,12 +11008,14 @@ function renderTabReadOnly(listId, groupId, tab, tabIndex, isLastTab, groupIndex
       try {
         await navigator.clipboard.writeText(tab.url);
         copyButton.title = '已複製！';
+        showStatus('已複製分頁網址', 'success');
         setTimeout(() => {
           copyButton.title = '複製網址';
         }, 1500);
       } catch (error) {
         console.error('複製失敗:', error);
         copyButton.title = '複製失敗';
+        showStatus('複製失敗', 'error');
         setTimeout(() => {
           copyButton.title = '複製網址';
         }, 1500);
