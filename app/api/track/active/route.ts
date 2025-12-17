@@ -49,9 +49,9 @@ export async function POST(request: NextRequest) {
     // 更新 stats（如果提供）
     if (stats) {
       updateData.stats = {
-        listCount: typeof stats.listCount === 'number' ? stats.listCount : user.stats.listCount,
-        publishedCount: typeof stats.publishedCount === 'number' ? stats.publishedCount : user.stats.publishedCount,
-        tabCount: typeof stats.tabCount === 'number' ? stats.tabCount : user.stats.tabCount,
+        listCount: typeof stats.listCount === 'number' ? stats.listCount : (user.stats?.listCount ?? 0),
+        publishedCount: typeof stats.publishedCount === 'number' ? stats.publishedCount : (user.stats?.publishedCount ?? 0),
+        tabCount: typeof stats.tabCount === 'number' ? stats.tabCount : (user.stats?.tabCount ?? 0),
       };
     }
 
@@ -69,11 +69,29 @@ export async function POST(request: NextRequest) {
     }
 
     // 更新用戶活動
+    console.log('[API] Active tracking - 準備更新資料:', { uuid, updateData });
     const updatedUser = await UserActivityModel.findOneAndUpdate(
       { uuid },
       updateData,
       { new: true, runValidators: true }
     );
+
+    if (!updatedUser) {
+      console.error('[API] Active tracking - findOneAndUpdate 返回 null');
+      return NextResponse.json(
+        {
+          success: false,
+          error: '更新失敗：找不到用戶記錄',
+        },
+        { status: 500 }
+      );
+    }
+
+    console.log('[API] Active tracking - 更新成功:', {
+      uuid: updatedUser.uuid,
+      lastActiveAt: updatedUser.lastActiveAt,
+      stats: updatedUser.stats,
+    });
 
     return NextResponse.json(
       {

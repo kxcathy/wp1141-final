@@ -345,24 +345,42 @@ async function sendTelemetryHeartbeat() {
     const platformInfo = await chrome.runtime.getPlatformInfo();
     const { stats, topDomains } = computeTelemetryStats();
     console.log('[Telemetry] sending heartbeat with stats:', stats, 'domains:', Object.keys(topDomains).length);
+    console.log('[Telemetry] API URL:', `${TELEMETRY_API_BASE}/track/active`);
+    console.log('[Telemetry] User ID:', userId);
 
-    await fetch(`${TELEMETRY_API_BASE}/track/active`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        uuid: userId,
-        stats,
-        meta: {
-          platform: platformInfo.os || 'unknown',
-          topDomains,
-        },
-      }),
-    }).catch((err) => {
-      console.error('[Telemetry] active ping failed:', err);
-    });
+    try {
+      const response = await fetch(`${TELEMETRY_API_BASE}/track/active`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uuid: userId,
+          stats,
+          meta: {
+            platform: platformInfo.os || 'unknown',
+            topDomains,
+          },
+        }),
+      });
 
-    await chrome.storage.local.set({ [TELEMETRY_LAST_PING_KEY]: now });
-    console.log('[Telemetry] heartbeat sent at', new Date(now).toISOString());
+      console.log('[Telemetry] Response status:', response.status, response.statusText);
+      console.log('[Telemetry] Response ok:', response.ok);
+
+      if (!response.ok) {
+        const errorText = await response.text().catch(() => '無法讀取錯誤訊息');
+        console.error('[Telemetry] Non-200 response:', response.status, errorText);
+      } else {
+        const responseData = await response.json().catch(() => null);
+        console.log('[Telemetry] ✅ Heartbeat 成功:', responseData?.message || 'OK');
+      }
+
+      // 只有成功時才更新 lastPing
+      await chrome.storage.local.set({ [TELEMETRY_LAST_PING_KEY]: now });
+      console.log('[Telemetry] ✅ Heartbeat 完成，lastPing 已更新:', new Date(now).toISOString());
+    } catch (err) {
+      console.error('[Telemetry] ❌ Network/Fetch 錯誤:', err?.name || 'Unknown', err?.message || String(err));
+      console.error('[Telemetry] 錯誤詳情:', err);
+      // 失敗時不更新 lastPing，讓下次可以重試
+    }
   } catch (error) {
     console.error('[Telemetry] sendTelemetryHeartbeat error:', error);
   }
