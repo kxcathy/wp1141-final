@@ -1889,48 +1889,68 @@ body[data-view="page"] .group-header.drag-over {
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.2);
   display: none;
-  flex-direction: column;
-  gap: 4px;
-  padding: 6px 0;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  padding: 8px;
   z-index: 1000;
-  min-width: 120px;
+  width: fit-content;
+  justify-items: center; /* 確保每個項目水平居中 */
   overflow-y: visible; /* 預設不顯示滾動條，只有在空間不足時才顯示 */
 }
 
 .group-color-select-options.is-open {
-  display: flex;
+  display: grid;
 }
 
 .group-color-select-option {
   background: none;
   border: none;
-  padding: 6px 12px;
-  text-align: left;
+  padding: 0;
   cursor: pointer;
-  width: 100%;
-  font-weight: 600;
-  font-size: 0.9rem;
-  color: #0f172a;
+  width: 24px;
+  height: 24px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  position: relative;
 }
 
 .group-color-select-option:hover {
-  background: #f1f5f9;
+  opacity: 0.8;
 }
 
-.group-color-select-option[data-active='true'] {
-  font-weight: 600;
-  color: #1d4ed8;
+/* Ring：與顏色同色，內邊有白色邊框 */
+.group-color-select-ring {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid #fff; /* 內邊白色邊框 */
+  box-sizing: border-box;
 }
 
 .group-color-select-option-indicator {
   display: inline-block;
-  width: 12px;
-  height: 12px;
-  border-radius: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
   flex-shrink: 0;
+  transition: transform 0.2s;
+  box-sizing: border-box;
+}
+
+/* 選中狀態：ring 內的 dot（較小），有白色外框 */
+.group-color-select-ring .group-color-select-option-indicator {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #fff; /* 內部色點的白色外框 */
+  box-sizing: border-box;
+}
+
+.group-color-select-option:hover .group-color-select-option-indicator {
+  transform: scale(1.1);
 }
 
 .tab-group .tabs-container {

@@ -6510,15 +6510,15 @@ function renderTabInGroup(listId, groupId, tab, tabIndex, isCurrentList, isLastT
 
 function getChromeGroupColor(color) {
   const colorMap = {
-    grey: '#9AA0A6',
-    blue: '#1A73E8',
-    red: '#EA4335',
-    yellow: '#FCC934',
-    green: '#34A853',
-    pink: '#FB447B',
-    purple: '#9C27B0',
-    cyan: '#13B9FD',
-    orange: '#FF9800'
+    grey: '#5F6369',
+    blue: '#1A74E8',
+    red: '#D93025',
+    yellow: '#F9AC02',
+    green: '#1A8039',
+    pink: '#D01884',
+    purple: '#A242F5',
+    cyan: '#027B84',
+    orange: '#FA903E'
   };
   return colorMap[color] || colorMap.grey;
 }
@@ -6587,18 +6587,24 @@ function createGroupColorSelect(listId, group, groupDiv) {
     option.className = 'group-color-select-option';
     option.dataset.color = color;
     option.dataset.active = color === currentColor ? 'true' : 'false';
+    option.title = getChromeGroupColorLabel(color); // 使用 title 顯示顏色名稱（懸停時）
     
-    // 選項顏色指示器
+    // 選項顏色指示器（圓形）
     const optionIndicator = document.createElement('span');
     optionIndicator.className = 'group-color-select-option-indicator';
-    optionIndicator.style.backgroundColor = getChromeGroupColor(color);
+    const colorValue = getChromeGroupColor(color);
+    optionIndicator.style.backgroundColor = colorValue;
     
-    // 選項標籤
-    const optionLabel = document.createElement('span');
-    optionLabel.textContent = getChromeGroupColorLabel(color);
-    
-    option.appendChild(optionIndicator);
-    option.appendChild(optionLabel);
+    // 如果選中，添加 ring（與顏色同色，內邊有白色邊框）
+    if (color === currentColor) {
+      const ring = document.createElement('span');
+      ring.className = 'group-color-select-ring';
+      ring.style.backgroundColor = colorValue; // ring 與內部同色
+      ring.appendChild(optionIndicator);
+      option.appendChild(ring);
+    } else {
+      option.appendChild(optionIndicator);
+    }
     
     option.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -6614,11 +6620,30 @@ function createGroupColorSelect(listId, group, groupDiv) {
           groupHeader.style.backgroundColor = hexToRgba(newGroupColor, 0.1);
         }
         updateButtonDisplay(newColor);
-        // 更新選項的 active 狀態
+        // 更新選項的 active 狀態和 ring
         colors.forEach((c) => {
           const opt = optionsMenu.querySelector(`[data-color="${c}"]`);
           if (opt) {
             opt.dataset.active = c === newColor ? 'true' : 'false';
+            const indicator = opt.querySelector('.group-color-select-option-indicator');
+            const existingRing = opt.querySelector('.group-color-select-ring');
+            const colorValue = getChromeGroupColor(c);
+            
+            if (c === newColor && !existingRing && indicator) {
+              // 添加 ring
+              const ring = document.createElement('span');
+              ring.className = 'group-color-select-ring';
+              ring.style.backgroundColor = colorValue; // ring 與內部同色
+              indicator.parentNode.insertBefore(ring, indicator);
+              ring.appendChild(indicator);
+            } else if (c === newColor && existingRing) {
+              // 更新現有 ring 的顏色
+              existingRing.style.backgroundColor = colorValue;
+            } else if (c !== newColor && existingRing && indicator) {
+              // 移除 ring
+              existingRing.parentNode.insertBefore(indicator, existingRing);
+              existingRing.remove();
+            }
           }
         });
         closeOptions();
@@ -7636,13 +7661,56 @@ function createOpenGroupControl(list, group) {
   const closeOptions = () => {
     optionsMenu.classList.remove('is-open');
     activeDropdowns.delete(optionsMenu);
+    // 重置樣式，以便下次打開時重新計算
+    optionsMenu.style.maxHeight = '';
+    optionsMenu.style.overflowY = '';
   };
 
   const openOptions = () => {
     closeAllDropdowns();
     // 計算按鈕位置，設置下拉選單位置
     const buttonRect = openButton.getBoundingClientRect();
-    optionsMenu.style.top = `${buttonRect.bottom + 6}px`;
+    
+    // 先顯示下拉選單以計算其高度
+    optionsMenu.style.display = 'flex';
+    optionsMenu.style.visibility = 'hidden';
+    const menuHeight = optionsMenu.offsetHeight;
+    optionsMenu.style.display = '';
+    optionsMenu.style.visibility = '';
+    
+    // 計算可用空間
+    const spaceBelow = window.innerHeight - buttonRect.bottom - 6; // 6px 間距
+    const spaceAbove = buttonRect.top - 6; // 6px 間距
+    
+    let topPosition;
+    // 重置樣式
+    optionsMenu.style.maxHeight = '';
+    optionsMenu.style.overflowY = '';
+    
+    if (spaceBelow >= menuHeight) {
+      // 下方有足夠空間，顯示在按鈕下方
+      topPosition = buttonRect.bottom + 6;
+    } else if (spaceAbove >= menuHeight) {
+      // 下方空間不足，但上方有足夠空間，顯示在按鈕上方
+      topPosition = buttonRect.top - menuHeight - 6;
+    } else {
+      // 上下空間都不足，選擇空間較大的一側
+      if (spaceBelow >= spaceAbove) {
+        // 下方空間較大，顯示在下方（可能會被裁剪，但至少可以看到部分選項）
+        topPosition = buttonRect.bottom + 6;
+        // 限制最大高度，使其不超出視窗
+        optionsMenu.style.maxHeight = `${spaceBelow}px`;
+        optionsMenu.style.overflowY = 'auto';
+      } else {
+        // 上方空間較大，顯示在上方
+        topPosition = buttonRect.top - menuHeight - 6;
+        // 限制最大高度，使其不超出視窗
+        optionsMenu.style.maxHeight = `${spaceAbove}px`;
+        optionsMenu.style.overflowY = 'auto';
+      }
+    }
+    
+    optionsMenu.style.top = `${topPosition}px`;
     optionsMenu.style.right = `${window.innerWidth - buttonRect.right}px`;
     optionsMenu.classList.add('is-open');
     activeDropdowns.add(optionsMenu);
@@ -7728,13 +7796,56 @@ function createOpenListControl(list) {
   const closeOptions = () => {
     optionsMenu.classList.remove('is-open');
     activeDropdowns.delete(optionsMenu);
+    // 重置樣式，以便下次打開時重新計算
+    optionsMenu.style.maxHeight = '';
+    optionsMenu.style.overflowY = '';
   };
 
   const openOptions = () => {
     closeAllDropdowns();
-    // 計算按鈕位置，設置下拉選單位置（參考開啟群組的實現）
+    // 計算按鈕位置，設置下拉選單位置
     const buttonRect = openButton.getBoundingClientRect();
-    optionsMenu.style.top = `${buttonRect.bottom + 6}px`;
+    
+    // 先顯示下拉選單以計算其高度
+    optionsMenu.style.display = 'flex';
+    optionsMenu.style.visibility = 'hidden';
+    const menuHeight = optionsMenu.offsetHeight;
+    optionsMenu.style.display = '';
+    optionsMenu.style.visibility = '';
+    
+    // 計算可用空間
+    const spaceBelow = window.innerHeight - buttonRect.bottom - 6; // 6px 間距
+    const spaceAbove = buttonRect.top - 6; // 6px 間距
+    
+    let topPosition;
+    // 重置樣式
+    optionsMenu.style.maxHeight = '';
+    optionsMenu.style.overflowY = '';
+    
+    if (spaceBelow >= menuHeight) {
+      // 下方有足夠空間，顯示在按鈕下方
+      topPosition = buttonRect.bottom + 6;
+    } else if (spaceAbove >= menuHeight) {
+      // 下方空間不足，但上方有足夠空間，顯示在按鈕上方
+      topPosition = buttonRect.top - menuHeight - 6;
+    } else {
+      // 上下空間都不足，選擇空間較大的一側
+      if (spaceBelow >= spaceAbove) {
+        // 下方空間較大，顯示在下方（可能會被裁剪，但至少可以看到部分選項）
+        topPosition = buttonRect.bottom + 6;
+        // 限制最大高度，使其不超出視窗
+        optionsMenu.style.maxHeight = `${spaceBelow}px`;
+        optionsMenu.style.overflowY = 'auto';
+      } else {
+        // 上方空間較大，顯示在上方
+        topPosition = buttonRect.top - menuHeight - 6;
+        // 限制最大高度，使其不超出視窗
+        optionsMenu.style.maxHeight = `${spaceAbove}px`;
+        optionsMenu.style.overflowY = 'auto';
+      }
+    }
+    
+    optionsMenu.style.top = `${topPosition}px`;
     optionsMenu.style.right = `${window.innerWidth - buttonRect.right}px`;
     optionsMenu.classList.add('is-open');
     activeDropdowns.add(optionsMenu);
@@ -9585,7 +9696,7 @@ function showAddEntryForm(listSection, list) {
               await addListEntry(list.id, { 
                 url: bookmark.url, 
                 title: bookmark.title || '未命名分頁' 
-              });
+              }, null, bookmark.id, false); // 傳遞書籤 ID，不顯示 toast
               successCount++;
             } catch (err) {
               console.error('加入書籤失敗:', bookmark, err);
@@ -9653,15 +9764,18 @@ function showAddEntryForm(listSection, list) {
   };
 }
 
-async function addListEntry(listId, tab, groupId = null) {
+async function addListEntry(listId, tab, groupId = null, bookmarkId = null, showToast = true) {
   const response = await chrome.runtime.sendMessage({
     type: 'add-tab-entry',
     listId,
     tab,
     groupId,
+    bookmarkId,
   });
   if (response?.status === 'ok') {
-    showStatus('已新增分頁', 'success');
+    if (showToast) {
+      showStatus('已新增分頁', 'success');
+    }
     await fetchAllLists();
   } else {
     throw new Error(response?.message || '新增分頁失敗');
@@ -9961,6 +10075,12 @@ async function checkAndHandleParentList() {
     console.log('[UI] 查詢結果:', response);
 
     if (response?.status === 'ok' && response.listId && response.listName) {
+      // 如果父清單是暫存清單，不顯示詢問視窗，直接返回不覆蓋
+      if (response.listId === STASH_LIST_ID) {
+        console.log('[UI] 父清單是暫存清單，不覆蓋，直接建立新清單');
+        return { shouldOverwrite: false, parentListId: null, parentListName: null };
+      }
+      
       // 有父清單，顯示確認對話框
       const shouldOverwrite = await showOverwriteParentListDialog(response.listName, response.listId);
       console.log(`[UI] 使用者選擇覆蓋: ${shouldOverwrite}`);
@@ -10024,6 +10144,20 @@ function showOverwriteParentListDialog(parentListName, parentListId) {
     const confirmation = document.createElement('div');
     confirmation.className = 'delete-confirmation overwrite-parent-list-confirmation';
 
+    // 計算 captureButton 的位置，讓彈出視窗對齊按鈕
+    if (captureButton) {
+      const buttonRect = captureButton.getBoundingClientRect();
+      const containerRect = container.getBoundingClientRect();
+      
+      // 計算相對於容器的位置
+      const relativeTop = buttonRect.top - containerRect.top + buttonRect.height + 8; // 按鈕下方 8px
+      const relativeRight = containerRect.right - buttonRect.right; // 與按鈕右邊對齊
+      
+      confirmation.style.top = `${relativeTop}px`;
+      confirmation.style.right = `${relativeRight}px`;
+      confirmation.style.position = 'absolute';
+    }
+
     const actions = document.createElement('div');
     actions.className = 'delete-confirmation-actions';
 
@@ -10051,6 +10185,15 @@ function showOverwriteParentListDialog(parentListName, parentListId) {
     actions.appendChild(noBtn);
     confirmation.appendChild(promptElement);
     confirmation.appendChild(actions);
+    
+    // 確保容器有相對定位
+    if (container !== document.body) {
+      const containerStyle = window.getComputedStyle(container);
+      if (containerStyle.position === 'static') {
+        container.style.position = 'relative';
+      }
+    }
+    
     container.appendChild(confirmation);
   });
 }
@@ -10554,8 +10697,14 @@ async function createNewList() {
     
     if (shouldOverwrite && parentListId) {
       // 使用者選擇覆蓋父清單
-      await overwriteParentList(parentListId);
+      try {
+        await overwriteParentList(parentListId);
+      } catch (error) {
+        // 覆蓋失敗時，仍然顯示錯誤訊息，但不阻止後續的視窗操作
+        console.error('覆蓋父清單失敗:', error);
+      }
       
+      // 無論覆蓋是否成功，都應該根據 captureMode 執行視窗操作
       if (captureMode === 'close') {
         // 覆蓋父清單並關閉視窗時，清除父清單映射
         try {
