@@ -75,4 +75,23 @@
   - `{"action": "pageview"}`：累加今日 WebStat。
   - `{"action": "seed-demo"}`：建立多國 demo 用戶與最近 7 天的 WebStat，方便在 `/monitor` 看效果。
 
+---
+
+## 排查流程用的關鍵檢查點（Health Check / Debug）
+
+- **頁面**
+  - **`/monitor`**
+    - 若整個 Dashboard 掛掉或數字怪怪的，先看這頁是否能正常載入。
+
+- **API（快速確認系統是否「活著」）**
+  - **`GET /api/stats/overview`**
+    - 最重要的健康檢查 API：同時檢查 MongoDB 連線、統計聚合邏輯是否正常。
+    - `/monitor` 的 Overview 區塊資料全部來自這支；如果這支 500，大多數監控數字都會掛。
+  - **`GET /api/track/pageview`**
+    - 確認今日的 `WebStat` 是否有資料、MongoDB 是否可讀。
+  - **`GET /api/debug/stats`**
+    - 需要看更細的原始紀錄時用（開發階段用，正式環境可關）。
+
+> 簡單排查順序建議：**先 hit `GET /api/stats/overview` → 如果 OK 再看 `/monitor` UI 問題；如果 500 或 timeout，再檢查 MongoDB URI、環境變數與 `api/stats/*` 相關程式碼。**
+
 > 註：extension 嚴格依賴的只有 `/api/track/install`、`/api/track/active` 以及原本的 `/api/lists/*`。其他 stats / debug API 與頁面是鬆耦合的，日後要加 auth、改 URL 或關掉都可以獨立調整，不會影響 extension 正常運作。
