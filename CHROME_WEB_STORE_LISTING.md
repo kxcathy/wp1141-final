@@ -6,14 +6,18 @@ Tab Organizer is a powerful browser extension that helps you capture, organize, 
 
 - **Capture Current Window Tabs**: Instantly save all tabs from your current browser window into organized lists with a single click, preserving tab groups with their names and colors
 - **Tab Group Support**: Automatically preserve Chrome tab group structures (names, colors) when capturing tabs, and restore them when opening saved lists
-- **Stash List**: Quick-access temporary list for saving tabs on-the-fly without creating a formal list
+- **Stash List**: Quick-access temporary list for saving tabs on-the-fly without creating a formal list, with badge notification showing item count
 - **Context Menu Integration**: Right-click on any link to instantly add it to your stash list
 - **Bookmark Integration**: Import tabs from your existing bookmarks by selecting from your bookmark tree
 - **Create Multiple Lists**: Organize your tabs into separate lists for different projects, topics, or purposes
 - **Manage Tab Collections**: Add, remove, reorder, and rename tabs within your lists
+- **Drag and Drop Sorting**: Intuitively reorder tabs and groups within lists or move items between lists using drag and drop
+- **Pin Feature**: Pin important tabs or groups to keep them at the top of your lists for quick access
+- **Duplicate Detection**: Automatically detect duplicate tabs across your lists to help maintain clean collections
 - **Manual Tab Entry**: Manually add URLs to your lists with custom titles
+- **Full Page View**: Access a dedicated full-page interface for managing your lists with sidebar navigation
 - **Persistent Storage**: All your lists are saved locally in your browser and persist across sessions
-- **Share Lists**: Publish your tab lists to share with others via shareable links
+- **Share Lists**: Publish your tab lists to share with others via shareable links (optional feature, requires API configuration)
 - **Quick Access**: Open individual tabs, groups, or entire lists directly from the extension popup
 
 Perfect for researchers, developers, students, and anyone who frequently works with multiple browser tabs. Tab Organizer helps you declutter your browser while keeping important tabs organized and easily accessible.
@@ -103,6 +107,18 @@ The extension only accesses bookmark data when users explicitly switch to "從�
 
 ---
 
+## Justification for "windows" Permission (要求 windows 權限的理由)
+
+The extension requires the `windows` permission to:
+
+1. **Window Management**: Query and manage browser windows when capturing tabs from the current window
+2. **Window Context**: Identify which window tabs belong to when creating lists, ensuring accurate tab capture
+3. **Window Tracking**: Track window-to-list relationships for advanced features like parent list tracking
+
+The extension only accesses window information when users explicitly request tab capture or when opening saved lists. It does not monitor window changes in the background or track window usage patterns.
+
+---
+
 ## Remote Code Usage (是否使用「遠端程式碼」)
 
 **No, this extension does not use remote code execution.**
@@ -115,6 +131,7 @@ All code is bundled within the extension package and executed locally. The exten
 
 The only external network requests made by the extension are:
 - **Optional API calls**: When users explicitly choose to share a list, the extension makes HTTP requests to a user-configured API endpoint to publish the list. This is an optional feature that requires explicit user action and configuration.
+- **Optional Telemetry**: The extension may send anonymous usage statistics (list count, tab count, top domains) to help improve the extension. This is done via optional telemetry API calls and does not include personal information or browsing history.
 
 All core functionality operates entirely offline using local storage and browser APIs.
 
@@ -127,9 +144,11 @@ All core functionality operates entirely offline using local storage and browser
 The extension enables users to:
 - Capture all tabs from the current browser window into organized lists
 - Create multiple named lists for different projects or purposes
-- Manage tab collections (add, remove, reorder, rename)
+- Manage tab collections (add, remove, reorder, rename, drag and drop, pin)
 - Access saved tab collections without keeping all tabs open
 - Share tab collections with others (optional feature)
+- Import tabs from bookmarks
+- Use a quick-access stash list for temporary tab collection
 
 All functionality serves this single purpose: organizing browser tabs into manageable, persistent lists stored locally in the browser. The extension does not perform web browsing, content modification, data collection, analytics, advertising, or any functionality unrelated to tab organization. The optional sharing feature extends the core purpose by allowing users to share their organized tab collections.
 
@@ -141,11 +160,14 @@ All functionality serves this single purpose: organizing browser tabs into manag
 
 **Privacy Policy (隱私政策連結)** - **RECOMMENDED (強烈建議)**
 
-Since the extension has an optional sharing feature that connects to an external API (`https://wp1141-final.vercel.app/api/lists`), it is **strongly recommended** to provide a privacy policy link. The privacy policy should explain:
+Since the extension has an optional sharing feature that connects to an external API (`https://wp1141-final.vercel.app/api/lists`) and optional telemetry functionality, it is **strongly recommended** to provide a privacy policy link. The privacy policy should explain:
 
 - What data is collected (if any)
 - How data is stored (locally vs. on servers)
-- When data is transmitted to external servers (only when sharing lists)
+- When data is transmitted to external servers:
+  - Only when users explicitly choose to share a list (sharing feature)
+  - Optional anonymous usage statistics (telemetry) for improving the extension
+- What data is included in telemetry (list count, tab count, top domains - no personal information or browsing history)
 - How users can control their data
 - Contact information for privacy concerns
 
@@ -154,6 +176,7 @@ Since the extension has an optional sharing feature that connects to an external
 - Or create a simple privacy policy page explaining that:
   - All data is stored locally by default
   - Data is only sent to external servers when users explicitly choose to share a list
+  - Optional telemetry sends anonymous statistics (no personal data)
   - Users can configure or disable the sharing feature
 
 ### Optional Links (可選連結)
@@ -179,9 +202,9 @@ Since the extension has an optional sharing feature that connects to an external
 
 **Required:**
 - ✅ Product Description
-- ✅ Permission justifications (tabs, storage, website access, tabGroups, contextMenus, bookmarks)
+- ✅ Permission justifications (tabs, storage, website access, tabGroups, contextMenus, bookmarks, windows)
 - ✅ Remote code usage declaration
-- ⚠️ **Privacy Policy (strongly recommended due to optional API sharing feature)**
+- ⚠️ **Privacy Policy (strongly recommended due to optional API sharing feature and telemetry)**
 
 **Optional but Recommended:**
 - Homepage URL
