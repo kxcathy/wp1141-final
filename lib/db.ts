@@ -31,11 +31,10 @@ async function connectDB(): Promise<typeof mongoose> {
 
   // 如果正在建立連接，等待該連接完成
   if (!cached.promise) {
-    const opts = {
+    const opts: mongoose.ConnectOptions = {
       bufferCommands: false,
-      // 確保讀取最新資料，不使用緩存
-      readPreference: 'primary', // 總是從主節點讀取，確保一致性
-      readConcern: { level: 'majority' }, // 只讀取已確認寫入的資料
+      // 確保讀取最新資料，總是從主節點讀取，確保一致性
+      readPreference: 'primary',
     };
 
     cached.promise = mongoose.connect(MONGODB_URI!, opts)
