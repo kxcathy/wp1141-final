@@ -4,6 +4,11 @@ import './globals.css';
 export const metadata: Metadata = {
   title: 'Tab Organizer - Tame Your Tabs, Reclaim Your Memory',
   description: 'The ultimate drag-and-drop tab manager for power users. Organize, save, and share your tabs effortlessly.',
+  icons: {
+    icon: '/icon.png',
+    shortcut: '/icon.png',
+    apple: '/icon.png',
+  },
 };
 
 export default function RootLayout({

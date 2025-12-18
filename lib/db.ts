@@ -33,6 +33,9 @@ async function connectDB(): Promise<typeof mongoose> {
   if (!cached.promise) {
     const opts = {
       bufferCommands: false,
+      // 確保讀取最新資料，不使用緩存
+      readPreference: 'primary', // 總是從主節點讀取，確保一致性
+      readConcern: { level: 'majority' }, // 只讀取已確認寫入的資料
     };
 
     cached.promise = mongoose.connect(MONGODB_URI!, opts)

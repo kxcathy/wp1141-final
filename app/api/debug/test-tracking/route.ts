@@ -81,8 +81,9 @@ export async function POST(request: NextRequest) {
 
       result = { user, message: '測試活動記錄已更新' };
     } else if (action === 'pageview') {
-      const today = new Date();
-      const dateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+      // 使用 UTC 時區確保與其他 API 一致
+      const { getTodayDateStringUTC } = await import('@/lib/utils/date');
+      const dateStr = getTodayDateStringUTC();
       
       console.log('[Debug API] 測試 Pageview，日期:', dateStr);
 
@@ -159,16 +160,11 @@ export async function POST(request: NextRequest) {
 
       await UserActivityModel.insertMany(demoUsers);
 
-      // 建立最近 7 天的 WebStat demo 資料
-      const today = new Date();
+      // 建立最近 7 天的 WebStat demo 資料（使用 UTC 時區）
+      const { generateDateRangeUTC } = await import('@/lib/utils/date');
+      const dateRange = generateDateRangeUTC(7); // 最近 7 天
       const webStats = [];
-      for (let i = 6; i >= 0; i--) {
-        const date = new Date(today);
-        date.setDate(date.getDate() - i);
-        const year = date.getFullYear();
-        const month = String(date.getMonth() + 1).padStart(2, '0');
-        const day = String(date.getDate()).padStart(2, '0');
-        const dateStr = `${year}-${month}-${day}`;
+      for (const dateStr of dateRange) {
 
         const visitors = 5 + Math.floor(Math.random() * 20);
         const pageViews = visitors * (1 + Math.floor(Math.random() * 3));

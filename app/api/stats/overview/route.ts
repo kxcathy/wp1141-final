@@ -3,6 +3,10 @@ import connectDB from '@/lib/db';
 import UserActivityModel from '@/lib/models/UserActivity';
 import WebStatModel from '@/lib/models/WebStat';
 
+// 禁用 Vercel Edge Cache 和 Next.js 缓存，確保每次都獲取最新資料
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
 // 記憶體計算常數 (MB per tab)
 const MEMORY_PER_TAB_MB = 75;
 
@@ -86,7 +90,14 @@ export async function GET() {
         success: true,
         data: overview,
       },
-      { status: 200 }
+      {
+        status: 200,
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+          'Pragma': 'no-cache',
+          'Expires': '0',
+        },
+      }
     );
   } catch (error: any) {
     console.error('[Stats API] 取得總覽統計錯誤:', error);

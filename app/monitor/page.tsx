@@ -85,18 +85,47 @@ export default function MonitorPage() {
 
         // 加入 cache-busting 參數，確保取得最新資料
         const timestamp = Date.now();
-        const [overviewRes, trendsRes, geoRes, domainsRes] = await Promise.all([
-          fetch(`/api/stats/overview?t=${timestamp}`),
-          fetch(`/api/stats/trends?t=${timestamp}`),
-          fetch(`/api/stats/geo?t=${timestamp}`),
-          fetch(`/api/stats/domains?t=${timestamp}`),
+        
+        // 禁用所有緩存的 fetch 選項
+        const fetchOptions: RequestInit = {
+          cache: 'no-store',
+          headers: {
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            'Pragma': 'no-cache',
+          },
+        };
+        
+        // 使用 Promise.allSettled 來處理部分失敗的情況
+        const [overviewRes, trendsRes, geoRes, domainsRes] = await Promise.allSettled([
+          fetch(`/api/stats/overview?t=${timestamp}`, fetchOptions).catch(err => {
+            console.error('[Monitor] Overview fetch failed:', err);
+            return { ok: false, status: 0, json: async () => ({ success: false, error: 'Network error' }) };
+          }),
+          fetch(`/api/stats/trends?t=${timestamp}`, fetchOptions).catch(err => {
+            console.error('[Monitor] Trends fetch failed:', err);
+            return { ok: false, status: 0, json: async () => ({ success: false, error: 'Network error' }) };
+          }),
+          fetch(`/api/stats/geo?t=${timestamp}`, fetchOptions).catch(err => {
+            console.error('[Monitor] Geo fetch failed:', err);
+            return { ok: false, status: 0, json: async () => ({ success: false, error: 'Network error' }) };
+          }),
+          fetch(`/api/stats/domains?t=${timestamp}`, fetchOptions).catch(err => {
+            console.error('[Monitor] Domains fetch failed:', err);
+            return { ok: false, status: 0, json: async () => ({ success: false, error: 'Network error' }) };
+          }),
         ]);
 
+        // 處理結果
+        const overviewResult = overviewRes.status === 'fulfilled' ? overviewRes.value : { ok: false, json: async () => ({ success: false, error: 'Request failed' }) };
+        const trendsResult = trendsRes.status === 'fulfilled' ? trendsRes.value : { ok: false, json: async () => ({ success: false, error: 'Request failed' }) };
+        const geoResult = geoRes.status === 'fulfilled' ? geoRes.value : { ok: false, json: async () => ({ success: false, error: 'Request failed' }) };
+        const domainsResult = domainsRes.status === 'fulfilled' ? domainsRes.value : { ok: false, json: async () => ({ success: false, error: 'Request failed' }) };
+
         const [overviewJson, trendsJson, geoJson, domainsJson] = await Promise.all([
-          overviewRes.json(),
-          trendsRes.json(),
-          geoRes.json(),
-          domainsRes.json(),
+          overviewResult.json(),
+          trendsResult.json(),
+          geoResult.json(),
+          domainsResult.json(),
         ]);
 
         console.log('[Monitor] overview:', overviewJson);
@@ -104,16 +133,29 @@ export default function MonitorPage() {
         console.log('[Monitor] geo:', geoJson);
         console.log('[Monitor] domains:', domainsJson);
 
-        if (!overviewJson.success) throw new Error(overviewJson.error || 'overview 失敗');
-        if (!trendsJson.success) throw new Error(trendsJson.error || 'trends 失敗');
-        if (!geoJson.success) throw new Error(geoJson.error || 'geo 失敗');
-        if (!domainsJson.success) throw new Error(domainsJson.error || 'domains 失敗');
+        // 允許部分 API 失敗，只顯示錯誤訊息但不阻止其他資料顯示
+        const errors: string[] = [];
+        if (!overviewJson.success) errors.push(`Overview: ${overviewJson.error || '失敗'}`);
+        if (!trendsJson.success) errors.push(`Trends: ${trendsJson.error || '失敗'}`);
+        if (!geoJson.success) errors.push(`Geo: ${geoJson.error || '失敗'}`);
+        if (!domainsJson.success) errors.push(`Domains: ${domainsJson.error || '失敗'}`);
+        
+        if (errors.length > 0) {
+          console.warn('[Monitor] 部分 API 失敗:', errors);
+          // 不拋出錯誤，只記錄警告，讓部分資料可以顯示
+        }
 
-        setOverview(overviewJson.data);
-        setTrends(trendsJson.data || []);
-        setGeo(geoJson.data);
-        setDomains(domainsJson.data);
+        // 只有成功的 API 才更新資料
+        if (overviewJson.success) setOverview(overviewJson.data);
+        if (trendsJson.success) setTrends(trendsJson.data || []);
+        if (geoJson.success) setGeo(geoJson.data);
+        if (domainsJson.success) setDomains(domainsJson.data);
         setLastUpdated(new Date());
+        
+        // 如果有錯誤，顯示警告但不阻止頁面顯示
+        if (errors.length > 0) {
+          setError(`部分資料載入失敗: ${errors.join(', ')}`);
+        }
       } catch (err: any) {
         console.error('[Monitor] 載入統計資料錯誤:', err);
         setError(err.message || '載入統計資料失敗');
@@ -178,18 +220,47 @@ export default function MonitorPage() {
                         setLoading(true);
                         try {
                           const timestamp = Date.now();
-                          const [overviewRes, trendsRes, geoRes, domainsRes] = await Promise.all([
-                            fetch(`/api/stats/overview?t=${timestamp}`),
-                            fetch(`/api/stats/trends?t=${timestamp}`),
-                            fetch(`/api/stats/geo?t=${timestamp}`),
-                            fetch(`/api/stats/domains?t=${timestamp}`),
+                          
+                          // 禁用所有緩存的 fetch 選項
+                          const fetchOptions: RequestInit = {
+                            cache: 'no-store',
+                            headers: {
+                              'Cache-Control': 'no-cache, no-store, must-revalidate',
+                              'Pragma': 'no-cache',
+                            },
+                          };
+                          
+                          // 使用 Promise.allSettled 來處理部分失敗的情況
+                          const [overviewRes, trendsRes, geoRes, domainsRes] = await Promise.allSettled([
+                            fetch(`/api/stats/overview?t=${timestamp}`, fetchOptions).catch(err => {
+                              console.error('[Monitor] Overview fetch failed:', err);
+                              return { ok: false, status: 0, json: async () => ({ success: false, error: 'Network error' }) };
+                            }),
+                            fetch(`/api/stats/trends?t=${timestamp}`, fetchOptions).catch(err => {
+                              console.error('[Monitor] Trends fetch failed:', err);
+                              return { ok: false, status: 0, json: async () => ({ success: false, error: 'Network error' }) };
+                            }),
+                            fetch(`/api/stats/geo?t=${timestamp}`, fetchOptions).catch(err => {
+                              console.error('[Monitor] Geo fetch failed:', err);
+                              return { ok: false, status: 0, json: async () => ({ success: false, error: 'Network error' }) };
+                            }),
+                            fetch(`/api/stats/domains?t=${timestamp}`, fetchOptions).catch(err => {
+                              console.error('[Monitor] Domains fetch failed:', err);
+                              return { ok: false, status: 0, json: async () => ({ success: false, error: 'Network error' }) };
+                            }),
                           ]);
 
+                          // 處理結果
+                          const overviewResult = overviewRes.status === 'fulfilled' ? overviewRes.value : { ok: false, json: async () => ({ success: false, error: 'Request failed' }) };
+                          const trendsResult = trendsRes.status === 'fulfilled' ? trendsRes.value : { ok: false, json: async () => ({ success: false, error: 'Request failed' }) };
+                          const geoResult = geoRes.status === 'fulfilled' ? geoRes.value : { ok: false, json: async () => ({ success: false, error: 'Request failed' }) };
+                          const domainsResult = domainsRes.status === 'fulfilled' ? domainsRes.value : { ok: false, json: async () => ({ success: false, error: 'Request failed' }) };
+
                           const [overviewJson, trendsJson, geoJson, domainsJson] = await Promise.all([
-                            overviewRes.json(),
-                            trendsRes.json(),
-                            geoRes.json(),
-                            domainsRes.json(),
+                            overviewResult.json(),
+                            trendsResult.json(),
+                            geoResult.json(),
+                            domainsResult.json(),
                           ]);
 
                           if (overviewJson.success) setOverview(overviewJson.data);

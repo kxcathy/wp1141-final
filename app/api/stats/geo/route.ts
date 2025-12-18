@@ -2,6 +2,10 @@ import { NextResponse } from 'next/server';
 import connectDB from '@/lib/db';
 import UserActivityModel from '@/lib/models/UserActivity';
 
+// 禁用 Vercel Edge Cache 和 Next.js 缓存，確保每次都獲取最新資料
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
 export async function GET() {
   try {
     console.log('[Stats API] 開始取得地理分布資料...');
@@ -81,7 +85,14 @@ export async function GET() {
         success: true,
         data: geoData,
       },
-      { status: 200 }
+      {
+        status: 200,
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+          'Pragma': 'no-cache',
+          'Expires': '0',
+        },
+      }
     );
   } catch (error: any) {
     console.error('[Stats API] 取得地理分布資料錯誤:', error);
