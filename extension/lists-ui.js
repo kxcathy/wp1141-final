@@ -3038,11 +3038,22 @@ function createPlaceholder() {
   // - 拖曳群組時：使用群組卡片本身的寬度
   let placeholderWidth = rect.width;
   if (draggedType === 'tab') {
-    // 找一個群組內分頁作為寬度基準（若不存在群組，則退回使用目前分頁自身寬度）
-    const groupTab = document.querySelector('.tab-group .tabs-container li');
-    if (groupTab) {
-      const groupRect = groupTab.getBoundingClientRect();
-      placeholderWidth = groupRect.width;
+    // 優先方法：從群組寬度推算分頁寬度（即使群組收合也能正確計算）
+    // 群組內分頁寬度 = 群組寬度 - 邊框(4px) - tabs-container padding(24px) = 群組寬度 - 28px
+    const firstGroup = document.querySelector('.tab-group[data-drag-type="group"]');
+    if (firstGroup) {
+      const groupRect = firstGroup.getBoundingClientRect();
+      // 計算分頁寬度：群組寬度 - 左邊框(2px) - 左padding(12px) - 右padding(12px) - 右邊框(2px)
+      placeholderWidth = groupRect.width - 28;
+    } else {
+      // 如果沒有群組，嘗試從未分組容器推算
+      // 未分組分頁寬度 = 容器寬度 - 左padding(14px) - 右padding(14px) = 容器寬度 - 28px
+      const ungroupedContainer = document.querySelector('.tabs-container.ungrouped-tabs');
+      if (ungroupedContainer) {
+        const containerRect = ungroupedContainer.getBoundingClientRect();
+        placeholderWidth = containerRect.width - 28;
+      }
+      // 如果還是找不到參考，使用當前分頁自身寬度（已設定為 rect.width）
     }
   }
 
