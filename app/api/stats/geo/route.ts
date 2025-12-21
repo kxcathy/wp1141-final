@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import connectDB from '@/lib/db';
 import UserActivityModel from '@/lib/models/UserActivity';
+import { getValidUserQuery } from '@/lib/utils/user-validation';
 
 // 禁用 Vercel Edge Cache 和 Next.js 缓存，確保每次都獲取最新資料
 export const dynamic = 'force-dynamic';
@@ -11,12 +12,12 @@ export async function GET() {
     console.log('[Stats API] 開始取得地理分布資料...');
     await connectDB();
 
-    // 取得所有用戶的 Geo 資料
+    // 取得所有有效用戶的 Geo 資料（過濾幽靈用戶）
     const users = await UserActivityModel.find(
-      {},
+      getValidUserQuery(),
       { geo: 1, uuid: 1 }
     ).lean();
-    console.log('[Stats API] 總用戶數:', users.length);
+    console.log('[Stats API] 總用戶數 (已過濾幽靈用戶):', users.length);
 
     // 計算各國家的用戶數
     const countryMap = new Map<string, number>();
@@ -52,10 +53,13 @@ export async function GET() {
       };
     });
 
-    // 計算台灣用戶百分比
+    // 計算台灣用戶百分比（避免 NaN）
     const taiwanCount = countryMap.get('TW') || 0;
     const totalUsers = users.length;
     const taiwanPercentage = totalUsers > 0 ? (taiwanCount / totalUsers) * 100 : 0;
+    
+    // 確保百分比是有效數字（避免 NaN 或 Infinity）
+    const safeTaiwanPercentage = isNaN(taiwanPercentage) || !isFinite(taiwanPercentage) ? 0 : taiwanPercentage;
 
     console.log('[Stats API] 國家分布數:', countryDistribution.length);
     console.log('[Stats API] 城市分布數:', cityDistribution.length);
@@ -69,8 +73,8 @@ export async function GET() {
     const geoData = {
       totalUsers,
       taiwanCount,
-      taiwanPercentage: parseFloat(taiwanPercentage.toFixed(2)),
-      isTaiwanMajority: taiwanPercentage > 80,
+      taiwanPercentage: parseFloat(safeTaiwanPercentage.toFixed(2)),
+      isTaiwanMajority: safeTaiwanPercentage > 80,
       countryDistribution: countryDistribution.slice(0, 20), // Top 20 國家
       cityDistribution: cityDistribution.slice(0, 50), // Top 50 城市
       allCountries: countryDistribution,

@@ -3,12 +3,19 @@
 import { useEffect, useState } from 'react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
-import { StatCard } from '@/components/StatCard';
+import { 
+  Users, Download, Globe, List, 
+  RotateCcw, Eye, HardDrive
+} from 'lucide-react';
+import { 
+  AreaChart, Area, XAxis, YAxis, CartesianGrid, 
+  Tooltip, ResponsiveContainer, Legend
+} from 'recharts';
 
 interface OverviewStats {
   totalInstalls: number;
   weeklyActiveUsers: number;
-  totalWebsiteVisitors: number;
+  totalPageViews: number;
   totalLists: number;
   totalPublishedLists: number;
   estimatedMemorySavedGB: number;
@@ -18,10 +25,10 @@ interface OverviewStats {
 
 interface TrendPoint {
   date: string;
-  cumulativeUsers: number;
-  cumulativeLists: number;
-  websiteVisitors: number;
-  websitePageViews: number;
+  installs: number;
+  lists: number | null;
+  webVisitors: number;
+  webPageViews: number;
 }
 
 interface GeoData {
@@ -45,36 +52,9 @@ export default function MonitorPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [trendDays, setTrendDays] = useState<number>(30);
 
-  // 追蹤 monitor 頁面的 pageview（使用 useRef 防止 React Strict Mode 重複執行）
-  useEffect(() => {
-    let hasTracked = false;
-    
-    const trackPageview = async () => {
-      // 防止重複執行（React Strict Mode）
-      if (hasTracked) {
-        console.log('[Monitor] 已追蹤，跳過重複執行');
-        return;
-      }
-
-      const tracked = sessionStorage.getItem('monitor_pageview_tracked');
-      if (tracked) return;
-      
-      hasTracked = true;
-      try {
-        const response = await fetch('/api/track/pageview', { method: 'POST' });
-        const data = await response.json();
-        if (data.success) {
-          console.log('[Monitor] Pageview tracked:', data.data);
-          sessionStorage.setItem('monitor_pageview_tracked', 'true');
-        }
-      } catch (error) {
-        console.error('[Monitor] Pageview tracking error:', error);
-        hasTracked = false; // 失敗時重置，允許重試
-      }
-    };
-    trackPageview();
-  }, []);
+  // 移除 pageview tracking - 只在查看特定清單時追蹤
 
   useEffect(() => {
     const loadData = async () => {
@@ -101,7 +81,7 @@ export default function MonitorPage() {
             console.error('[Monitor] Overview fetch failed:', err);
             return { ok: false, status: 0, json: async () => ({ success: false, error: 'Network error' }) };
           }),
-          fetch(`/api/stats/trends?t=${timestamp}`, fetchOptions).catch(err => {
+          fetch(`/api/stats/trends?days=${trendDays}&t=${timestamp}`, fetchOptions).catch(err => {
             console.error('[Monitor] Trends fetch failed:', err);
             return { ok: false, status: 0, json: async () => ({ success: false, error: 'Network error' }) };
           }),
@@ -170,58 +150,33 @@ export default function MonitorPage() {
     const interval = setInterval(loadData, 10000);
     
     return () => clearInterval(interval);
-  }, []);
+  }, [trendDays]);
 
-  return (
-    <div className="min-h-screen flex flex-col bg-gradient-to-b from-slate-50 to-slate-100">
-      <Navbar />
-      <main className="flex-grow pt-20 pb-12 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto space-y-10">
-          <header className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
-            <div>
-              <h1 className="text-3xl sm:text-4xl font-bold text-slate-900 mb-2">
-                Live Usage Dashboard
-              </h1>
-              <p className="text-slate-600">
-                Real-time stats collected from Tab Organizer extension and website visitors.
-              </p>
-            </div>
-            {loading && (
-              <span className="inline-flex items-center text-xs font-medium text-blue-700 bg-blue-50 border border-blue-100 rounded-full px-3 py-1">
-                讀取中...
-              </span>
-            )}
-          </header>
+  // 格式化日期為 MM/DD（使用台灣時間）
+  const formatDate = (dateStr: string) => {
+    const [year, month, day] = dateStr.split('-');
+    const date = new Date(`${year}-${month}-${day}T00:00:00+08:00`);
+    return new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Taipei',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(date);
+  };
 
-          {error && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-              <p className="font-semibold mb-1">載入統計資料失敗</p>
-              <p>{error}</p>
-              <p className="mt-2 text-xs text-red-700">
-                請打開瀏覽器 Console 與伺服器終端機，查看 [Monitor] 的 debug log 以協助排查。
-              </p>
-            </div>
-          )}
+  // 準備圖表數據
+  const chartData = trends.map((t) => ({
+    date: formatDate(t.date),
+    fullDate: t.date,
+    Installs: t.installs,
+    'Web Visitors': t.webVisitors,
+  }));
 
-          {/* Section 1: Big Numbers */}
-          {overview && (
-            <section>
-              <div className="bg-white/80 backdrop-blur rounded-2xl shadow-md border border-slate-200 px-6 py-5 md:px-8 md:py-6">
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-lg font-semibold text-slate-900">Overview</h2>
-                  <div className="flex items-center gap-3">
-                    {lastUpdated && (
-                      <span className="text-xs text-slate-400">
-                        Updated: {lastUpdated.toLocaleTimeString()}
-                      </span>
-                    )}
-                    <button
-                      onClick={async () => {
+  // 手動刷新函數
+  const handleRefresh = async () => {
                         setLoading(true);
                         try {
                           const timestamp = Date.now();
                           
-                          // 禁用所有緩存的 fetch 選項
                           const fetchOptions: RequestInit = {
                             cache: 'no-store',
                             headers: {
@@ -230,13 +185,12 @@ export default function MonitorPage() {
                             },
                           };
                           
-                          // 使用 Promise.allSettled 來處理部分失敗的情況
                           const [overviewRes, trendsRes, geoRes, domainsRes] = await Promise.allSettled([
                             fetch(`/api/stats/overview?t=${timestamp}`, fetchOptions).catch(err => {
                               console.error('[Monitor] Overview fetch failed:', err);
                               return { ok: false, status: 0, json: async () => ({ success: false, error: 'Network error' }) };
                             }),
-                            fetch(`/api/stats/trends?t=${timestamp}`, fetchOptions).catch(err => {
+        fetch(`/api/stats/trends?days=${trendDays}&t=${timestamp}`, fetchOptions).catch(err => {
                               console.error('[Monitor] Trends fetch failed:', err);
                               return { ok: false, status: 0, json: async () => ({ success: false, error: 'Network error' }) };
                             }),
@@ -250,7 +204,6 @@ export default function MonitorPage() {
                             }),
                           ]);
 
-                          // 處理結果
                           const overviewResult = overviewRes.status === 'fulfilled' ? overviewRes.value : { ok: false, json: async () => ({ success: false, error: 'Request failed' }) };
                           const trendsResult = trendsRes.status === 'fulfilled' ? trendsRes.value : { ok: false, json: async () => ({ success: false, error: 'Request failed' }) };
                           const geoResult = geoRes.status === 'fulfilled' ? geoRes.value : { ok: false, json: async () => ({ success: false, error: 'Request failed' }) };
@@ -273,202 +226,285 @@ export default function MonitorPage() {
                         } finally {
                           setLoading(false);
                         }
-                      }}
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#f8fafc]">
+      <Navbar />
+      
+      {/* Explicit padding-top to clear fixed Navbar (h-16 = 64px) */}
+      <main className="flex-grow pt-[88px] pb-12 px-4 sm:px-6">
+        <div className="max-w-6xl mx-auto space-y-8">
+          
+          {/* --- Header Section --- */}
+          <header className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 border-b border-slate-200 pb-6">
+            <div className="space-y-1">
+              <div className="flex items-center gap-3">
+                <h1 className="text-3xl font-bold text-slate-900 tracking-tight">Dashboard</h1>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-100">
+                  <span className="relative flex h-2 w-2">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                  </span>
+                  Live
+                </span>
+              </div>
+              <p className="text-sm text-slate-500">Real-time usage statistics from extension & web.</p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+            {lastUpdated && (
+              <span className="hidden sm:inline-block text-xs font-medium text-slate-400 tabular-nums bg-slate-100 px-2 py-1 rounded">
+                Updated {lastUpdated.toLocaleString('en-US', { 
+                  timeZone: 'Asia/Taipei',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                })}
+              </span>
+            )}
+              <button
+                onClick={handleRefresh}
                       disabled={loading}
-                      className="text-xs text-blue-600 hover:text-blue-800 underline disabled:opacity-50 disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 active:scale-95 transition-all shadow-sm disabled:opacity-70 disabled:cursor-not-allowed whitespace-nowrap"
                     >
-                      {loading ? 'Refreshing...' : 'Refresh'}
+                <RotateCcw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+                {loading ? 'Refreshing...' : 'Refresh Data'}
                     </button>
                   </div>
+          </header>
+
+          {error && (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 flex items-center gap-3">
+               <div className="w-2 h-2 rounded-full bg-red-500 flex-shrink-0" />
+               <p>{error}</p>
+              </div>
+          )}
+
+          {/* --- Overview Cards (KPIs) --- */}
+          {overview && (
+            <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <StatCard 
+                label="Total Installs" 
+                value={overview.totalInstalls} 
+                sub="Unique IDs"
+                icon={<Download className="w-5 h-5 text-indigo-600" />}
+              />
+              <StatCard 
+                label="Weekly Active" 
+                value={overview.weeklyActiveUsers} 
+                sub="Last 7 days"
+                icon={<Users className="w-5 h-5 text-emerald-600" />}
+              />
+              <StatCard 
+                label="Total Page Views" 
+                value={overview.totalPageViews} 
+                sub="All /pages views"
+                icon={<Globe className="w-5 h-5 text-purple-600" />}
+              />
+              
+              <StatCard 
+                label="Total Lists" 
+                value={overview.totalLists} 
+                icon={<List className="w-5 h-5 text-amber-600" />}
+              />
+              <StatCard 
+                label="Published Lists" 
+                value={overview.totalPublishedLists} 
+                icon={<Eye className="w-5 h-5 text-teal-600" />}
+              />
+              
+              {/* Memory Card (Spans 1 column on large screens, 2 on small) */}
+              <div className="sm:col-span-2 lg:col-span-1 bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-center h-full min-h-[110px]">
+                <div className="flex items-center gap-2 mb-1">
+                   <div className="p-1.5 bg-slate-50 rounded border border-slate-100"><HardDrive className="w-4 h-4 text-slate-600" /></div>
+                   <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Est. Memory Saved</h4>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                  <StatCard label="Total Installs" value={overview.totalInstalls} />
-                  <StatCard label="Weekly Active Users" value={overview.weeklyActiveUsers} />
-                  <StatCard label="Website Visitors" value={overview.totalWebsiteVisitors} />
-                  <StatCard label="Total Lists" value={overview.totalLists} />
-                  <StatCard label="Published Lists" value={overview.totalPublishedLists} />
-                  <StatCard
-                    label="Estimated Memory Saved"
-                    value={`${overview.estimatedMemorySavedGB.toFixed(2)} GB`}
-                    helper="*Estimated based on 75MB per tab"
-                  />
+                <div className="flex items-baseline gap-2 mt-1">
+                  <span className="text-3xl font-bold text-slate-900 tracking-tight">{overview.estimatedMemorySavedGB.toFixed(2)}</span>
+                  <span className="text-sm font-medium text-slate-500">GB</span>
+                </div>
+                <div className="mt-1 text-xs text-slate-400">
+                  ~ {overview.estimatedMemorySavedMB.toLocaleString()} MB total based on 75MB/tab
                 </div>
               </div>
             </section>
           )}
 
-          {/* Section 2: Trends - 使用表格 + 簡易摘要（移除 Recharts 依賴，確保相容性） */}
-          {trends.length > 0 && (
-            <section className="space-y-3">
-              <div className="bg-white/80 backdrop-blur rounded-2xl shadow-md border border-slate-200 px-4 py-4 md:px-6 md:py-5">
-                <div className="flex items-center justify-between mb-3">
-                  <h2 className="text-lg font-semibold text-slate-900">Trends (Last 30 days)</h2>
-                  <p className="text-xs text-slate-500">Total users, lists, visitors & page views</p>
-                </div>
-                <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-                  <table className="min-w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-slate-600">
-                      <tr>
-                        <th className="px-3 py-2 font-medium">Date</th>
-                        <th className="px-3 py-2 font-medium">Users (cumulative)</th>
-                        <th className="px-3 py-2 font-medium">Lists (cumulative)</th>
-                        <th className="px-3 py-2 font-medium">Visitors</th>
-                        <th className="px-3 py-2 font-medium">Page Views</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {trends.map((t) => (
-                        <tr key={t.date} className="hover:bg-slate-50/60">
-                          <td className="px-3 py-2 whitespace-nowrap font-mono text-[11px]">
-                            {t.date}
-                          </td>
-                          <td className="px-3 py-2">{t.cumulativeUsers}</td>
-                          <td className="px-3 py-2">{t.cumulativeLists}</td>
-                          <td className="px-3 py-2">{t.websiteVisitors}</td>
-                          <td className="px-3 py-2">{t.websitePageViews}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="mt-4 border-t border-slate-100 pt-3">
-                  <p className="text-[11px] text-slate-500 mb-1">
-                    Latest snapshot (from last day in range):
-                  </p>
-                  <div className="flex flex-wrap gap-4 text-[11px] text-slate-600">
-                    <span>
-                      Users:{' '}
-                      <span className="font-semibold">
-                        {trends[trends.length - 1]?.cumulativeUsers ?? 0}
-                      </span>
-                    </span>
-                    <span>
-                      Lists:{' '}
-                      <span className="font-semibold">
-                        {trends[trends.length - 1]?.cumulativeLists ?? 0}
-                      </span>
-                    </span>
-                    <span>
-                      Visitors:{' '}
-                      <span className="font-semibold">
-                        {trends[trends.length - 1]?.websiteVisitors ?? 0}
-                      </span>
-                    </span>
-                    <span>
-                      Page Views:{' '}
-                      <span className="font-semibold">
-                        {trends[trends.length - 1]?.websitePageViews ?? 0}
-                      </span>
-                    </span>
+          {/* --- Charts & Lists Grid --- */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            
+            {/* 1. Main Chart (Left) */}
+            <section className="lg:col-span-2 bg-white rounded-xl border border-slate-200 shadow-sm p-6 flex flex-col">
+              <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Growth Trends</h3>
+                  <p className="text-xs text-slate-500">Cumulative installs vs. Web traffic</p>
                   </div>
+                <div className="flex bg-slate-100 p-1 rounded-lg">
+                  {[7, 14, 30, 90].map((days) => (
+                    <button
+                      key={days}
+                      onClick={() => setTrendDays(days)}
+                      className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${
+                        trendDays === days
+                          ? 'bg-white text-slate-900 shadow-sm ring-1 ring-black/5'
+                          : 'text-slate-500 hover:text-slate-700'
+                      }`}
+                    >
+                      {days}d
+                    </button>
+                  ))}
                 </div>
+              </div>
+
+              <div className="h-[320px] w-full mt-auto">
+                {trends.length > 0 ? (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={chartData}>
+                      <defs>
+                        <linearGradient id="colorInstalls" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#6366f1" stopOpacity={0.1}/>
+                          <stop offset="95%" stopColor="#6366f1" stopOpacity={0}/>
+                        </linearGradient>
+                        <linearGradient id="colorVisitors" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#10b981" stopOpacity={0.1}/>
+                          <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                      <XAxis dataKey="date" tick={{fontSize: 11, fill: '#64748b'}} tickLine={false} axisLine={false} dy={10} minTickGap={30} />
+                      <YAxis tick={{fontSize: 11, fill: '#64748b'}} tickLine={false} axisLine={false} />
+                      <Tooltip 
+                        contentStyle={{backgroundColor: '#fff', borderRadius: '8px', border: '1px solid #e2e8f0', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)'}} 
+                        itemStyle={{fontSize: '12px', fontWeight: 500}}
+                      />
+                      <Area type="monotone" dataKey="Installs" stroke="#6366f1" strokeWidth={2} fillOpacity={1} fill="url(#colorInstalls)" activeDot={{r: 4, strokeWidth: 0}} />
+                      <Area type="monotone" dataKey="Web Visitors" stroke="#10b981" strokeWidth={2} fillOpacity={1} fill="url(#colorVisitors)" activeDot={{r: 4, strokeWidth: 0}} />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <div className="h-full flex items-center justify-center text-slate-400 text-sm bg-slate-50/50 rounded-lg border border-dashed border-slate-200">
+                    No trend data available
+                  </div>
+                )}
               </div>
             </section>
-          )}
 
-          {/* Section 3: Geo + Domains (簡化版 debug 視圖) */}
-          <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {geo && (
-              <div className="space-y-3">
-                <div className="bg-white/80 backdrop-blur rounded-2xl shadow-md border border-slate-200 px-4 py-4 md:px-6 md:py-5 text-xs text-slate-700 space-y-3">
-                  <div className="flex items-center justify-between mb-2">
-                    <h2 className="text-lg font-semibold text-slate-900">Geo Distribution</h2>
-                    <p className="text-[11px] text-slate-500">Users by country</p>
-                  </div>
-                  <p>
-                    Total Users:{' '}
-                    <span className="font-semibold text-slate-900">{geo.totalUsers}</span>
-                  </p>
-                  <p>
-                    Taiwan Users:{' '}
-                    <span className="font-semibold text-slate-900">{geo.taiwanCount}</span> (
-                    {geo.taiwanPercentage}%){' '}
-                    {geo.isTaiwanMajority && (
-                      <span className="ml-1 text-emerald-600 font-medium">(TW &gt; 80%)</span>
-                    )}
-                  </p>
-                  <div className="mt-2">
-                    <p className="font-medium mb-1 text-slate-900">Top Countries</p>
-                    <ul className="space-y-1 max-h-32 overflow-y-auto pr-1">
-                      {geo.countryDistribution.slice(0, 5).map((c) => (
-                        <li
-                          key={c.country}
-                          className="flex items-center gap-2 text-[11px] text-slate-700"
-                        >
-                          <span className="w-2 h-2 rounded-full bg-sky-500 inline-block" />
-                          <span className="font-mono">{c.country}</span>
-                          <span className="ml-auto font-semibold">{c.count}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {domains && (
-              <div className="space-y-3">
-                <div className="bg-white/80 backdrop-blur rounded-2xl shadow-md border border-slate-200 px-4 py-4 md:px-6 md:py-5 text-xs text-slate-700 space-y-3">
-                  <div className="flex items-center justify-between mb-2">
-                    <h2 className="text-lg font-semibold text-slate-900">Top Domains</h2>
-                    <p className="text-[11px] text-slate-500">Most frequently saved sites</p>
-                  </div>
-                  <div className="space-y-2">
-                    {domains.topDomains.length === 0 && (
-                      <p className="text-[11px] text-slate-500">No domain data yet.</p>
-                    )}
-                    {domains.topDomains.length > 0 && (
-                      <>
+            {/* 2. Lists Column (Right) */}
+            <div className="space-y-6">
+              
+              {/* Geo Card */}
+              <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 flex flex-col h-[380px]">
+                <h3 className="text-base font-bold text-slate-900 mb-4 flex items-center gap-2">
+                  <Globe className="w-4 h-4 text-indigo-500" />
+                  Top Countries
+                </h3>
+                <div className="flex-grow overflow-y-auto pr-2 custom-scrollbar space-y-4">
+                  {geo?.countryDistribution.map((c, idx) => (
+                    <div key={c.country} className="w-full">
+                      <div className="flex justify-between items-end text-sm mb-1.5 w-full">
+                        <div className="flex items-center gap-3">
+                          <span className="flex items-center justify-center w-5 h-5 rounded bg-slate-100 text-[10px] font-bold text-slate-500">
+                            {idx + 1}
+                          </span>
+                          <span className="font-medium text-slate-700 truncate max-w-[120px]" title={c.country}>
+                            {c.country}
+                          </span>
+                        </div>
+                        <span className="font-bold text-slate-900">{c.count}</span>
+                      </div>
+                      {/* Explicit Progress Bar Container */}
+                      <div className="relative h-2 w-full bg-slate-100 rounded-full overflow-hidden">
                         {(() => {
-                          const max = domains.topDomains.reduce(
-                            (m, d) => (d.count > m ? d.count : m),
-                            0
-                          );
+                          const percentage = (c.count / (geo.countryDistribution[0]?.count || 1)) * 100;
                           return (
-                            <ul className="space-y-2">
-                              {domains.topDomains.map((d) => (
-                                <li key={d.domain}>
-                                  <div className="flex items-center justify-between mb-0.5">
-                                    <span className="truncate font-mono text-[11px] max-w-[70%]">
-                                      {d.domain}
-                                    </span>
-                                    <span className="text-slate-700 font-semibold text-[11px]">
-                                      {d.count}
-                                    </span>
-                                  </div>
-                                  <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
-                                    <div
-                                      className="h-1.5 rounded-full bg-sky-500"
-                                      style={{
-                                        width: `${(d.count / max) * 100}%`,
-                                      }}
-                                    />
-                                  </div>
-                                </li>
-                              ))}
-                            </ul>
+                            <div 
+                              className="absolute inset-y-0 left-0 bg-indigo-500 rounded-full transition-all duration-300" 
+                              style={{ width: `${percentage}%`, minWidth: percentage > 0 ? '2px' : '0' }}
+                            />
                           );
                         })()}
-                      </>
+                      </div>
+                    </div>
+                  ))}
+                  {(!geo?.countryDistribution || geo.countryDistribution.length === 0) && (
+                     <div className="text-center py-10 text-slate-400 text-sm">No data yet</div>
+                  )}
+                </div>
+              </section>
+
+              {/* Domains Card */}
+              {domains && (
+                <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 flex flex-col h-[380px]">
+                  <h3 className="text-base font-bold text-slate-900 mb-4 flex items-center gap-2">
+                    <List className="w-4 h-4 text-emerald-500" />
+                    Top Domains
+                  </h3>
+                  <div className="flex-grow overflow-y-auto pr-2 custom-scrollbar space-y-4">
+                    {domains.topDomains.slice(0, 20).map((d, idx) => {
+                      const max = domains.topDomains[0]?.count || 1;
+                      const percent = (d.count / max) * 100;
+                      return (
+                        <div key={d.domain} className="w-full">
+                           <div className="flex justify-between items-end text-sm mb-1.5 w-full">
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              <span className="flex-shrink-0 flex items-center justify-center w-5 h-5 rounded bg-slate-100 text-[10px] font-bold text-slate-500">
+                                {idx + 1}
+                              </span>
+                              <span className="font-medium text-slate-700 truncate font-mono text-xs block max-w-[150px]" title={d.domain}>
+                                {d.domain}
+                              </span>
+                            </div>
+                            <span className="flex-shrink-0 font-bold text-slate-900 ml-2">{d.count}</span>
+                          </div>
+                          <div className="relative h-2 w-full bg-slate-100 rounded-full overflow-hidden">
+                            <div 
+                              className="absolute inset-y-0 left-0 bg-emerald-500 rounded-full transition-all duration-300" 
+                              style={{ width: `${percent}%`, minWidth: percent > 0 ? '2px' : '0' }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {domains.topDomains.length === 0 && (
+                      <div className="text-center py-10 text-slate-400 text-sm">No domain data yet</div>
                     )}
                   </div>
+                </section>
+              )}
+
                 </div>
               </div>
-            )}
-          </section>
 
-          {/* Raw debug block (方便一開始看原始資料，可以隨時刪掉) */}
-          <section className="mt-4">
-            <details className="bg-slate-900 text-slate-100 rounded-lg p-4 text-xs">
-              <summary className="cursor-pointer font-semibold mb-2">Debug JSON (overview / trends[0] / geo / domains)</summary>
-              <pre className="mt-2 whitespace-pre-wrap break-all">
-{JSON.stringify({ overview, firstTrend: trends[0], geo, domains }, null, 2)}
-              </pre>
-            </details>
-          </section>
         </div>
       </main>
-      <Footer />
+    </div>
+  );
+}
+
+// Helper Component: Robust StatCard
+function StatCard({ label, value, sub, icon }: any) {
+  return (
+    <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between h-full min-h-[110px]">
+      <div className="flex justify-between items-start w-full">
+        <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider truncate mr-2">
+          {label}
+        </span>
+        <div className="flex-shrink-0 p-2 bg-slate-50 rounded-lg border border-slate-100 text-slate-600">
+          {icon}
+        </div>
+      </div>
+      <div className="mt-2">
+        <div className="text-3xl font-bold text-slate-900 tracking-tight leading-none whitespace-nowrap">
+          {value?.toLocaleString() ?? 0}
+        </div>
+        {sub && (
+          <div className="text-xs text-slate-400 mt-1.5 font-medium truncate">
+            {sub}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -1,39 +1,11 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import styles from './page.module.css';
 
 export default function SearchPage() {
-  // 追蹤頁面瀏覽（使用 useRef 防止 React Strict Mode 重複執行）
-  useEffect(() => {
-    let hasTracked = false;
-    
-    const trackPageview = async () => {
-      // 防止重複執行（React Strict Mode）
-      if (hasTracked) {
-        console.log('[Pages] 已追蹤，跳過重複執行');
-        return;
-      }
-
-      const tracked = sessionStorage.getItem('pages_pageview_tracked');
-      if (tracked) return;
-      
-      hasTracked = true;
-      try {
-        const response = await fetch('/api/track/pageview', { method: 'POST' });
-        const data = await response.json();
-        if (data.success) {
-          console.log('[Pages] Pageview tracked:', data.data);
-          sessionStorage.setItem('pages_pageview_tracked', 'true');
-        }
-      } catch (error) {
-        console.error('[Pages] Pageview tracking error:', error);
-        hasTracked = false; // 失敗時重置，允許重試
-      }
-    };
-    trackPageview();
-  }, []);
+  // 移除 pageview tracking - 只在查看特定清單時追蹤
   const [listId, setListId] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');

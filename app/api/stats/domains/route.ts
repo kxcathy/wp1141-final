@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import connectDB from '@/lib/db';
 import UserActivityModel from '@/lib/models/UserActivity';
+import { getValidUserQuery } from '@/lib/utils/user-validation';
 
 // 禁用 Vercel Edge Cache 和 Next.js 缓存，確保每次都獲取最新資料
 export const dynamic = 'force-dynamic';
@@ -11,12 +12,12 @@ export async function GET() {
     console.log('[Stats API] 開始取得網域排名資料...');
     await connectDB();
 
-    // 取得所有用戶的 topDomains
+    // 取得所有有效用戶的 topDomains（過濾幽靈用戶）
     const users = await UserActivityModel.find(
-      {},
+      getValidUserQuery(),
       { 'meta.topDomains': 1 }
     ).lean();
-    console.log('[Stats API] 總用戶數:', users.length);
+    console.log('[Stats API] 總用戶數 (已過濾幽靈用戶):', users.length);
 
     // 聚合所有網域的使用次數
     const domainMap = new Map<string, number>();

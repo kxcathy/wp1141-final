@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { SharedList, TabGroup, WebsiteItem, ListItem } from '@/types';
 import styles from './page.module.css';
@@ -24,32 +24,47 @@ export default function ListViewPage() {
   const [openMode, setOpenMode] = useState<'current' | 'new'>('current'); // 開啟模式：目前視窗或新視窗
   const [isOptionsOpen, setIsOptionsOpen] = useState(false); // 下拉選單是否開啟
 
+  // 使用 useRef 來保存追蹤狀態（跨渲染保持，防止 React Strict Mode 重複執行）
+  const hasTrackedRef = useRef(false);
+
   // 追蹤頁面瀏覽（使用 useRef 防止 React Strict Mode 重複執行）
   useEffect(() => {
-    let hasTracked = false;
-    
     const trackPageview = async () => {
       // 防止重複執行（React Strict Mode）
-      if (hasTracked) {
+      if (hasTrackedRef.current) {
         console.log('[ListView] 已追蹤，跳過重複執行');
         return;
       }
 
       // 使用 randomId 作為 key，避免同一個清單頁面重複追蹤
-      const tracked = sessionStorage.getItem(`list_pageview_${randomId}`);
-      if (tracked) return;
+      const storageKey = `list_pageview_${randomId}`;
+      const tracked = sessionStorage.getItem(storageKey);
+      if (tracked) {
+        console.log('[ListView] 已在 sessionStorage 中追蹤，跳過');
+        hasTrackedRef.current = true; // 同步狀態
+        return;
+      }
       
-      hasTracked = true;
+      // 在發送請求之前就設置 sessionStorage，防止重複執行
+      sessionStorage.setItem(storageKey, 'true');
+      hasTrackedRef.current = true;
+      
       try {
         const response = await fetch('/api/track/pageview', { method: 'POST' });
         const data = await response.json();
         if (data.success) {
           console.log('[ListView] Pageview tracked:', data.data);
-          sessionStorage.setItem(`list_pageview_${randomId}`, 'true');
+        } else {
+          // 如果失敗，清除 sessionStorage 和 ref，允許重試
+          sessionStorage.removeItem(storageKey);
+          hasTrackedRef.current = false;
+          console.error('[ListView] Pageview tracking failed:', data.error);
         }
       } catch (error) {
+        // 如果失敗，清除 sessionStorage 和 ref，允許重試
+        sessionStorage.removeItem(storageKey);
+        hasTrackedRef.current = false;
         console.error('[ListView] Pageview tracking error:', error);
-        hasTracked = false; // 失敗時重置，允許重試
       }
     };
     trackPageview();
