@@ -41,33 +41,33 @@ export default function Navbar() {
         <div className="flex items-center gap-6" style={{ marginRight: '2rem' }}>
           <Link
             href="/"
-            className={`text-xl transition-all duration-200 px-3 py-2 rounded-md ${
+            className={`text-md transition-all duration-200 px-3 py-2 rounded-md ${
               pathname === '/'
                 ? '!text-[#1d4ed8] font-bold'
                 : 'text-slate-600 font-medium'
             }`}
           >
-            首頁
+            Home
           </Link>
           <Link
             href="/monitor"
-            className={`text-xl transition-all duration-200 px-3 py-2 rounded-md ${
+            className={`text-md transition-all duration-200 px-3 py-2 rounded-md ${
               pathname === '/monitor'
                 ? '!text-[#1d4ed8] font-bold'
                 : 'text-slate-600 font-medium'
             }`}
           >
-            系統監控
+            Monitor
           </Link>
           <Link
             href="/pages"
-            className={`text-xl transition-all duration-200 px-3 py-2 rounded-md ${
-              pathname === '/pages' || pathname?.startsWith('/pages/')
+            className={`text-md transition-all duration-200 px-3 py-2 rounded-md ${
+              pathname === '/pages'
                 ? '!text-[#1d4ed8] font-bold'
                 : 'text-slate-600 font-medium'
             }`}
           >
-            清單搜尋
+            List Search
           </Link>
         </div>
       </div>

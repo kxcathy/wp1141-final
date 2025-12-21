@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Navbar from '@/components/Navbar';
 import styles from './page.module.css';
 
 export default function SearchPage() {
@@ -43,52 +44,64 @@ export default function SearchPage() {
   };
 
   return (
-    <div className={styles.container}>
-      <div className={styles.card}>
-        <h1 className={styles.title}>尋找分享清單</h1>
-        <p className={styles.description}>
-          輸入隨機 ID 或自訂 ID 來查看分享的清單
-        </p>
+    <div className={styles.pageWrapper}>
+      <Navbar />
+      <section className={styles.hero}>
+        <div className={styles.content}>
+          <h1 className={styles.title}>Search Sharing List</h1>
+          <p className={styles.subtitle}>
+            Enter a random ID or a custom ID to view a shared list.
+          </p>
 
-        <form onSubmit={handleSearch} className={styles.form}>
-          <div className={styles.inputGroup}>
-            <input
-              type="text"
-              value={listId}
-              onChange={(e) => {
-                setListId(e.target.value);
-                setError('');
-              }}
-              placeholder="輸入清單 ID..."
-              className={styles.input}
-              disabled={loading}
-              autoFocus
-            />
-            <button
-              type="submit"
-              className={styles.button}
-              disabled={loading || !listId.trim()}
-            >
-              {loading ? '搜尋中...' : '搜尋'}
-            </button>
-          </div>
-
-          {error && (
-            <div className={styles.error}>
-              {error}
+          <form onSubmit={handleSearch} className={styles.form}>
+            <div className={styles.inputGroup}>
+              <input
+                type="text"
+                value={listId}
+                onChange={(e) => {
+                  setListId(e.target.value);
+                  setError('');
+                }}
+                placeholder="輸入清單 ID..."
+                className={styles.input}
+                disabled={loading}
+                autoFocus
+              />
+              <button
+                type="submit"
+                className={styles.button}
+                disabled={loading || !listId.trim()}
+              >
+                {loading ? (
+                  '搜尋中...'
+                ) : (
+                  <svg
+                    width="20"
+                    height="20"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path
+                      d="M21 21L15 15M17 10C17 13.866 13.866 17 10 17C6.13401 17 3 13.866 3 10C3 6.13401 6.13401 3 10 3C13.866 3 17 6.13401 17 10Z"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                )}
+              </button>
             </div>
-          )}
-        </form>
 
-        <div className={styles.info}>
-          <h3>使用說明：</h3>
-          <ul>
-            <li>輸入分享者提供的隨機 ID 或自訂 ID</li>
-            <li>ID 區分大小寫</li>
-            <li>如果清單已過期，將無法查看</li>
-          </ul>
+            {error && (
+              <div className={styles.error}>
+                {error}
+              </div>
+            )}
+          </form>
         </div>
-      </div>
+      </section>
     </div>
   );
 }
