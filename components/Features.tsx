@@ -22,8 +22,8 @@ const features = [
 
 export default function Features() {
   return (
-    <section className="py-20 px-4 sm:px-6 lg:px-8 bg-gray-50">
-      <div className="max-w-7xl mx-auto">
+    <section className="h-screen flex items-center px-4 sm:px-6 lg:px-8 bg-gray-50">
+      <div className="w-full">
         <div className="text-center mb-16">
           <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 mb-4">
             Powerful Features

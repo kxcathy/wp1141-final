@@ -3,7 +3,7 @@
 import Navbar from '@/components/Navbar';
 import Hero from '@/components/Hero';
 import Features from '@/components/Features';
-import Footer from '@/components/Footer';
+import Instructions from '@/components/Instructions';
 
 export default function LandingPage() {
   // 移除 pageview tracking - 只在查看特定清單時追蹤
@@ -11,11 +11,10 @@ export default function LandingPage() {
   return (
     <div className="min-h-screen flex flex-col">
       <Navbar />
-      <main className="flex-grow pt-24">
+      <main className="flex-grow">
         <Hero />
-        <Features />
+        <Instructions />
       </main>
-      <Footer />
     </div>
   );
 }
