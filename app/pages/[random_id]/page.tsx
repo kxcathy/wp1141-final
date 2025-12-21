@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { SharedList, TabGroup, WebsiteItem, ListItem } from '@/types';
+import Navbar from '@/components/Navbar';
 import styles from './page.module.css';
 
 export default function ListViewPage() {
@@ -18,14 +19,49 @@ export default function ListViewPage() {
   const [isExpired, setIsExpired] = useState(false); // 清單是否已過期
   const [isDeleted, setIsDeleted] = useState(false); // 清單是否已被刪除
   const [isOpeningTabs, setIsOpeningTabs] = useState(false); // 是否正在開啟分頁
-  const [openTabsMessage, setOpenTabsMessage] = useState(''); // 開啟分頁的狀態訊息
   const [extensionAvailable, setExtensionAvailable] = useState<boolean | null>(null); // Extension 是否可用（null = 未檢測）
   const [extensionReady, setExtensionReady] = useState(false); // Extension content script 是否已準備好
   const [openMode, setOpenMode] = useState<'current' | 'new'>('current'); // 開啟模式：目前視窗或新視窗
   const [isOptionsOpen, setIsOptionsOpen] = useState(false); // 下拉選單是否開啟
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set()); // 群組展開/收合狀態
 
   // 使用 useRef 來保存追蹤狀態（跨渲染保持，防止 React Strict Mode 重複執行）
   const hasTrackedRef = useRef(false);
+  const [toasts, setToasts] = useState<Array<{ id: string; message: string; type: 'success' | 'error' | 'info' | 'warning' }>>([]);
+  const toastTimeoutsRef = useRef<Map<string, NodeJS.Timeout>>(new Map());
+
+  // Toast 相關函數
+  const removeToast = useCallback((id: string) => {
+    // 清理對應的 timeout
+    const timeout = toastTimeoutsRef.current.get(id);
+    if (timeout) {
+      clearTimeout(timeout);
+      toastTimeoutsRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((toast) => toast.id !== id));
+  }, []);
+
+  const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' | 'warning' = 'info', duration: number = 3000) => {
+    const id = Math.random().toString(36).substr(2, 9);
+    setToasts((prev) => [...prev, { id, message, type }]);
+    
+    if (duration > 0) {
+      const timeout = setTimeout(() => {
+        removeToast(id);
+      }, duration);
+      toastTimeoutsRef.current.set(id, timeout);
+    }
+  }, [removeToast]);
+
+  // 清理所有 toast timeout（組件卸載時）
+  useEffect(() => {
+    return () => {
+      toastTimeoutsRef.current.forEach((timeout) => {
+        clearTimeout(timeout);
+      });
+      toastTimeoutsRef.current.clear();
+    };
+  }, []);
 
   // 追蹤頁面瀏覽（使用 useRef 防止 React Strict Mode 重複執行）
   useEffect(() => {
@@ -107,13 +143,11 @@ export default function ListViewPage() {
         
         if (event.data.success) {
           const count = event.data.data?.count || 0;
-          setOpenTabsMessage(`✅ 已開啟 ${count} 個分頁`);
-          setTimeout(() => setOpenTabsMessage(''), 3000);
+          showToast(`已開啟 ${count} 個分頁`, 'success');
         } else {
           const errorMsg = event.data.data?.error || '未知錯誤';
           console.error('[page] Extension 錯誤:', errorMsg, event.data.data);
-          setOpenTabsMessage(`❌ 開啟失敗: ${errorMsg}`);
-          setTimeout(() => setOpenTabsMessage(''), 5000);
+          showToast(`開啟失敗: ${errorMsg}`, 'error', 5000);
         }
       }
     };
@@ -144,7 +178,7 @@ export default function ListViewPage() {
       window.removeEventListener('message', handleMessage);
       clearTimeout(timeout);
     };
-  }, []); // 移除 extensionReady 依賴，只在組件掛載時執行一次
+  }, [showToast]); // 添加 showToast 依賴
 
   // 處理點擊外部關閉下拉選單
   useEffect(() => {
@@ -522,64 +556,106 @@ export default function ListViewPage() {
   }, [buildVisualOrder]);
 
   // 一鍵開啟所有分頁（僅 Chrome）
-  const handleOpenAllTabs = async () => {
+  const handleOpenAllTabs = async (mode?: 'current' | 'new') => {
     if (!list || !isChrome || isOpeningTabs) return;
 
     const urlsWithGroups = getAllUrlsWithGroups(list);
 
     if (urlsWithGroups.length === 0) {
-      setOpenTabsMessage('清單中沒有網站');
-      setTimeout(() => setOpenTabsMessage(''), 3000);
+      showToast('清單中沒有網站', 'warning');
       return;
     }
 
     setIsOpeningTabs(true);
-    setOpenTabsMessage('');
+
+    // 使用傳入的模式，如果沒有則使用當前狀態
+    const targetMode = mode || openMode;
 
     // 檢查 Extension 是否可用
     if (extensionAvailable === false) {
       setIsOpeningTabs(false);
-      setOpenTabsMessage('⚠️ 此功能需要安裝 Tab Organizer Extension');
-      setTimeout(() => setOpenTabsMessage(''), 5000);
+      showToast('此功能需要安裝 Tab Organizer Extension', 'warning', 5000);
       return;
     }
 
     // 透過 window.postMessage 發送訊息給 content script
     try {
-      console.log('[handleOpenAllTabs] 準備發送訊息，分頁數量:', urlsWithGroups.length, '開啟模式:', openMode, urlsWithGroups);
+      console.log('[handleOpenAllTabs] 準備發送訊息，分頁數量:', urlsWithGroups.length, '開啟模式:', targetMode, urlsWithGroups);
       
       window.postMessage(
         {
           type: 'TAB_ORGANIZER_OPEN_TABS',
           urlsWithGroups: urlsWithGroups,
-          openInNewWindow: openMode === 'new'
+          openInNewWindow: targetMode === 'new'
         },
         window.location.origin
       );
     } catch (err: any) {
       setIsOpeningTabs(false);
-      setOpenTabsMessage(`❌ 發生錯誤: ${err.message || '未知錯誤'}`);
-      setTimeout(() => setOpenTabsMessage(''), 5000);
+      showToast(`發生錯誤: ${err.message || '未知錯誤'}`, 'error', 5000);
     }
   };
 
   // 計算總分頁數和視覺順序
   const totalTabCount = useMemo(() => list ? getTotalTabCount(list) : 0, [list, getTotalTabCount]);
   const visualOrder = useMemo(() => list ? buildVisualOrder(list) : [], [list, buildVisualOrder]);
+  
+  // 計算群組數量
+  const groupCount = useMemo(() => {
+    return visualOrder.filter(item => item.type === 'group').length;
+  }, [visualOrder]);
 
   // Chrome 顏色映射
   const getChromeColor = (color: string): string => {
     const colorMap: Record<string, string> = {
-      grey: '#9ca3af',
-      blue: '#3b82f6',
-      red: '#ef4444',
-      yellow: '#eab308',
-      green: '#22c55e',
-      pink: '#ec4899',
-      purple: '#a855f7',
-      cyan: '#06b6d4',
+      grey: '#5F6369',
+      blue: '#1A74E8',
+      red: '#D93025',
+      yellow: '#F9AC02',
+      green: '#1A8039',
+      pink: '#D01884',
+      purple: '#A242F5',
+      cyan: '#027B84',
+      orange: '#FA903E'
     };
     return colorMap[color] || colorMap.grey;
+  };
+
+  // 將 hex 顏色轉換為 rgba
+  const hexToRgba = (hex: string, alpha: number): string => {
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  };
+
+  // 複製單個分頁連結
+  const handleCopyTabLink = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('連結已複製到剪貼簿', 'success');
+    } catch (err) {
+      console.error('複製失敗:', err);
+      showToast('複製失敗，請手動複製連結', 'error');
+    }
+  };
+
+  // 開啟單個分頁
+  const handleOpenTab = (url: string) => {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  // 切換群組展開/收合
+  const toggleGroup = (groupId: string) => {
+    setCollapsedGroups((prev) => {
+      const newSet = new Set(prev);
+      if (newSet.has(groupId)) {
+        newSet.delete(groupId);
+      } else {
+        newSet.add(groupId);
+      }
+      return newSet;
+    });
   };
 
   // 複製連結
@@ -589,10 +665,10 @@ export default function ListViewPage() {
     const url = window.location.href;
     try {
       await navigator.clipboard.writeText(url);
-      alert('連結已複製到剪貼簿！');
+      showToast('連結已複製到剪貼簿', 'success');
     } catch (err) {
       console.error('複製失敗:', err);
-      alert('複製失敗，請手動複製連結');
+      showToast('複製失敗，請手動複製連結', 'error');
     }
   };
 
@@ -617,15 +693,15 @@ export default function ListViewPage() {
     const totalMinutes = Math.floor(diff / (1000 * 60));
     
     if (days > 0) {
-      text = `剩餘 ${days} 天 ${hours} 小時`;
+      text = `${days} 天 ${hours} 小時`;
     } else if (hours > 0) {
-      text = `剩餘 ${hours} 小時 ${minutes} 分鐘`;
+      text = `${hours} 小時 ${minutes} 分鐘`;
     } else if (minutes > 0) {
-      text = `剩餘 ${minutes} 分 ${seconds} 秒`;
+      text = `${minutes} 分 ${seconds} 秒`;
       // 少於 5 分鐘顯示緊急，否則顯示警告
       className = totalMinutes < 5 ? 'urgent' : 'warning';
     } else {
-      text = `剩餘 ${seconds} 秒`;
+      text = `${seconds} 秒`;
       // 少於 1 分鐘顯示緊急
       className = 'urgent';
     }
@@ -635,8 +711,11 @@ export default function ListViewPage() {
 
   if (loading) {
     return (
-      <div className={styles.container}>
-        <div className={styles.loading}>載入中...</div>
+      <div className={styles.pageWrapper}>
+        <Navbar />
+        <div className={styles.container}>
+          <div className={styles.loading}>載入中...</div>
+        </div>
       </div>
     );
   }
@@ -644,19 +723,10 @@ export default function ListViewPage() {
   // 如果清單已被刪除或發生錯誤，顯示錯誤訊息
   if (isDeleted || error || !list) {
     return (
-      <div className={styles.container}>
-        <div className={styles.card}>
-          <div className={styles.error}>
-            <h2>❌ {error || '找不到此清單'}</h2>
-            {isDeleted && (
-              <p style={{ marginTop: '1rem', color: '#666' }}>
-                此清單可能已被建立者刪除。
-              </p>
-            )}
-            <button onClick={() => router.push('/pages')} className={styles.button}>
-              返回搜尋頁
-            </button>
-          </div>
+      <div className={styles.pageWrapper}>
+        <Navbar />
+        <div className={styles.container}>
+          <div className={styles.error}>找不到此清單</div>
         </div>
       </div>
     );
@@ -665,256 +735,308 @@ export default function ListViewPage() {
   // 如果清單已過期，顯示過期訊息並隱藏內容
   if (isExpired) {
     return (
-      <div className={styles.container}>
-        <div className={styles.card}>
-          <div className={styles.error}>
-            <h2>⏰ 此清單已過期</h2>
-            <p style={{ marginTop: '1rem', color: '#666' }}>
-              此分享清單的有效期限已過，無法再查看內容。
-            </p>
-            <button onClick={() => router.push('/pages')} className={styles.button}>
-              返回搜尋頁
-            </button>
-          </div>
+      <div className={styles.pageWrapper}>
+        <Navbar />
+        <div className={styles.container}>
+          <div className={styles.error}>此清單已過期</div>
         </div>
       </div>
     );
   }
 
-  return (
-    <div className={styles.container}>
-      <div className={styles.card}>
-        {/* 標題區域 */}
-        <div className={styles.header}>
-          <h1 className={styles.title}>{list.name || '分享清單'}</h1>
-          {list.customId && (
-            <div className={styles.customId}>
-              自訂 ID: <strong>{list.customId}</strong>
-            </div>
-          )}
-          <div className={styles.meta}>
-            {(() => {
-              const timeInfo = getTimeRemaining(list.expireTime);
-              return (
-                <span className={`${styles.timeRemaining} ${timeInfo.className ? styles[timeInfo.className] : ''}`}>
-                  {timeInfo.text}
-                </span>
-              );
-            })()}
-            <button onClick={handleCopyLink} className={styles.copyButton}>
-              📋 複製連結
-            </button>
-          </div>
-        </div>
+  // 計算剩餘時間資訊
+  const timeInfo = getTimeRemaining(list.expireTime);
 
-        {/* 操作按鈕 */}
-        {isChrome && totalTabCount > 0 && (
-          <div className={styles.actions}>
-            <div className={styles.openListControl}>
-              <button 
-                onClick={() => setIsOptionsOpen(!isOptionsOpen)}
-                className={styles.openAllButton}
-                disabled={isOpeningTabs || extensionAvailable === false}
-              >
-                {isOpeningTabs ? (
-                  '⏳ 正在開啟分頁...'
-                ) : (
-                  <>
-                    🚀 一鍵開啟所有分頁
-                    <span className={styles.openModeIndicator}>
-                      {openMode === 'current' ? '（目前視窗）' : '（新視窗）'}
-                    </span>
-                    <span className={styles.dropdownArrow}>▼</span>
-                  </>
+  return (
+    <div className={styles.pageWrapper}>
+      <Navbar />
+      <div className={styles.container}>
+        <div className={styles.contentWrapper}>
+          {/* 左側欄 - 清單資訊 */}
+          <aside className={styles.sidebar}>
+            <div className={styles.sidebarContent}>
+
+              {/* 清單名稱和複製網址按鈕 */}
+              <div className={styles.sidebarSection}>
+                <div className={styles.sidebarTitleRow}>
+                  <h1 className={styles.sidebarTitle}>{list.name || '分享清單'}</h1>
+                  <button onClick={handleCopyLink} className={styles.copyLinkButton} title="複製網址">
+                    <svg width="20" height="20" viewBox="0 -960 960 960" fill="none" xmlns="http://www.w3.org/2000/svg">
+                      <path d="M680-80q-50 0-85-35t-35-85q0-6 3-28L282-392q-16 15-37 23.5t-45 8.5q-50 0-85-35t-35-85q0-50 35-85t85-35q24 0 45 8.5t37 23.5l281-164q-2-7-2.5-13.5T560-760q0-50 35-85t85-35q50 0 85 35t35 85q0 50-35 85t-85 35q-24 0-45-8.5T598-672L317-508q2 7 2.5 13.5t.5 14.5q0 8-.5 14.5T317-452l281 164q16-15 37-23.5t45-8.5q50 0 85 35t35 85q0 50-35 85t-85 35Zm0-80q17 0 28.5-11.5T720-200q0-17-11.5-28.5T680-240q-17 0-28.5 11.5T640-200q0 17 11.5 28.5T680-160ZM200-440q17 0 28.5-11.5T240-480q0-17-11.5-28.5T200-520q-17 0-28.5 11.5T160-480q0 17 11.5 28.5T200-440Zm480-280q17 0 28.5-11.5T720-760q0-17-11.5-28.5T680-800q-17 0-28.5 11.5T640-760q0 17 11.5 28.5T680-720Zm0 520ZM200-480Zm480-280Z" fill="currentColor" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              {/* 自訂 ID、統計、剩餘時間 */}
+              <div className={styles.sidebarInfoGroup}>
+                {/* 自訂 ID */}
+                {list.customId && (
+                  <div className={styles.sidebarInfoItem}>
+                    <div className={styles.sidebarLabel}>自訂 ID</div>
+                    <div className={styles.sidebarValue}>{list.customId}</div>
+                  </div>
                 )}
-              </button>
-              {isOptionsOpen && !isOpeningTabs && (
-                <div className={styles.openListOptions}>
-                  <button
-                    className={`${styles.openListOption} ${openMode === 'current' ? styles.active : ''}`}
-                    onClick={() => {
-                      setOpenMode('current');
-                      setIsOptionsOpen(false);
-                    }}
-                  >
-                    目前視窗
-                    {openMode === 'current' && ' ✓'}
-                  </button>
-                  <button
-                    className={`${styles.openListOption} ${openMode === 'new' ? styles.active : ''}`}
-                    onClick={() => {
-                      setOpenMode('new');
-                      setIsOptionsOpen(false);
-                    }}
-                  >
-                    新視窗
-                    {openMode === 'new' && ' ✓'}
-                  </button>
-                  <div className={styles.openListDivider} />
-                  <button
-                    className={styles.openListOption}
-                    onClick={() => {
-                      setIsOptionsOpen(false);
-                      handleOpenAllTabs();
-                    }}
-                  >
-                    立即開啟
-                  </button>
+
+                {/* 群組數量和分頁數量 */}
+                <div className={styles.sidebarInfoItem}>
+                  <div className={styles.sidebarLabel}>群組數量</div>
+                  <div className={styles.sidebarValue}>
+                    {groupCount > 0 && `${groupCount} 個`}
+                    {groupCount === 0 && '無群組'}
+                  </div>
+                </div>
+
+                <div className={styles.sidebarInfoItem}>
+                  <div className={styles.sidebarLabel}>分頁數量</div>
+                  <div className={styles.sidebarValue}>
+                    {totalTabCount > 0 && `${totalTabCount} 個`}
+                    {totalTabCount === 0 && '無分頁'}
+                  </div>
+                </div>
+
+                {/* 剩餘時間 */}
+                <div className={styles.sidebarInfoItem}>
+                  <div className={styles.sidebarLabel}>剩餘時間</div>
+                  <div className={`${styles.sidebarValue} ${timeInfo.className ? styles[`timeText${timeInfo.className.charAt(0).toUpperCase() + timeInfo.className.slice(1)}`] : ''}`}>
+                    {timeInfo.text}
+                  </div>
+                </div>
+              </div>
+
+              {/* 一鍵開啟分頁按鈕 - 移到最下面 */}
+              {isChrome && totalTabCount > 0 && (
+                <div className={styles.sidebarSection} style={{ marginTop: 'auto' }}>
+                  <div className={styles.openListControl}>
+                    {isOptionsOpen && !isOpeningTabs && (
+                      <div className={styles.openListOptions}>
+                        <button
+                          className={`${styles.openListOption} ${openMode === 'current' ? styles.active : ''}`}
+                          onClick={() => {
+                            setOpenMode('current');
+                            setIsOptionsOpen(false);
+                            handleOpenAllTabs('current');
+                          }}
+                        >
+                          目前視窗
+                        </button>
+                        <button
+                          className={`${styles.openListOption} ${openMode === 'new' ? styles.active : ''}`}
+                          onClick={() => {
+                            setOpenMode('new');
+                            setIsOptionsOpen(false);
+                            handleOpenAllTabs('new');
+                          }}
+                        >
+                          新視窗
+                        </button>
+                      </div>
+                    )}
+                    <button 
+                      onClick={() => setIsOptionsOpen(!isOptionsOpen)}
+                      className={styles.openAllButton}
+                      disabled={isOpeningTabs || extensionAvailable === false}
+                    >
+                      {isOpeningTabs ? (
+                        <>
+                          <span>正在開啟清單...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>開啟清單</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
-            {openTabsMessage && (
-              <div className={`${styles.openTabsMessage} ${
-                openTabsMessage.startsWith('✅') ? styles.success : 
-                openTabsMessage.startsWith('❌') ? styles.error : 
-                styles.warning
-              }`}>
-                {openTabsMessage}
-              </div>
-            )}
-            {extensionAvailable === false && !openTabsMessage && (
-              <div className={`${styles.openTabsMessage} ${styles.warning}`}>
-                ⚠️ 此功能需要安裝 Tab Organizer Extension
-              </div>
-            )}
-          </div>
-        )}
+          </aside>
 
-        {/* 網站列表 */}
-        <div className={styles.listContainer}>
-          <h2 className={styles.listTitle}>
-            網站列表 ({totalTabCount} 個)
-          </h2>
-          <div className={styles.contentList}>
-            {(() => {
-              let currentIndex = 0;
-              return visualOrder.map((unit, unitIndex) => {
-                if (unit.type === 'ungrouped') {
-                  // 未分組分頁
-                  const tabs = unit.data as WebsiteItem[];
-                  return tabs.map((item, tabIndex) => {
-                    currentIndex++;
-                    return (
-                      <div key={`ungrouped-${unitIndex}-${tabIndex}`} className={styles.websiteItem}>
-                        <div className={styles.websiteHeader}>
-                          {item.favIconUrl ? (
-                            <img 
-                              src={item.favIconUrl} 
-                              alt="" 
-                              className={styles.favicon}
-                              onError={(e) => {
-                                // 如果 favicon 載入失敗，隱藏圖片並顯示占位符
-                                e.currentTarget.style.display = 'none';
-                                const placeholder = e.currentTarget.nextElementSibling as HTMLElement;
-                                if (placeholder) {
-                                  placeholder.style.display = 'inline-block';
-                                }
-                              }}
-                            />
-                          ) : null}
-                          <span 
-                            className={styles.faviconPlaceholder}
-                            style={{ display: item.favIconUrl ? 'none' : 'inline-block' }}
-                          />
-                          <h3 className={styles.websiteTitle}>{item.title}</h3>
-                        </div>
-                        <a
-                          href={item.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className={styles.websiteUrl}
-                        >
-                          {item.url}
-                        </a>
-                        {item.note && item.note.trim() && (
-                          <div className={styles.websiteNote}>
-                            {item.note}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  });
-                } else {
-                  // 群組
-                  const group = unit.data as TabGroup;
-                  const groupStartIndex = currentIndex + 1;
-                  
-                  return (
-                    <div key={`group-${group.id}`} className={styles.groupContainer}>
-                      <div 
-                        className={styles.groupHeader}
-                        style={{ borderLeftColor: getChromeColor(group.color) }}
-                      >
-                        <div className={styles.groupTitleWrapper}>
-                          <div 
-                            className={styles.groupColorIndicator}
-                            style={{ backgroundColor: getChromeColor(group.color) }}
-                          />
-                          <h3 className={styles.groupTitle}>{group.name}</h3>
-                          {group.pinned && <span className={styles.pinnedBadge}>📌</span>}
-                        </div>
-                        <span className={styles.groupTabCount}>
-                          {group.tabs?.length || 0} 個分頁
-                        </span>
-                      </div>
-                      <div className={styles.groupTabs}>
-                        {group.tabs?.map((item, tabIndex) => {
-                          currentIndex++;
-                          return (
-                            <div key={`group-${group.id}-tab-${tabIndex}`} className={styles.websiteItem}>
-                              <div className={styles.websiteHeader}>
-                                {item.favIconUrl ? (
-                                  <img 
-                                    src={item.favIconUrl} 
-                                    alt="" 
-                                    className={styles.favicon}
-                                    onError={(e) => {
-                                      // 如果 favicon 載入失敗，隱藏圖片並顯示占位符
-                                      e.currentTarget.style.display = 'none';
-                                      const placeholder = e.currentTarget.nextElementSibling as HTMLElement;
-                                      if (placeholder) {
-                                        placeholder.style.display = 'inline-block';
-                                      }
-                                    }}
-                                  />
-                                ) : null}
-                                <span 
-                                  className={styles.faviconPlaceholder}
-                                  style={{ display: item.favIconUrl ? 'none' : 'inline-block' }}
+          {/* 右側主內容區 - 網站列表 */}
+          <main className={styles.mainContent}>
+            <section className={styles.mainSection}>
+              <div className={styles.contentList}>
+                {(() => {
+                  let currentIndex = 0;
+                  return visualOrder.map((unit, unitIndex) => {
+                    if (unit.type === 'ungrouped') {
+                      // 未分組分頁
+                      const tabs = unit.data as WebsiteItem[];
+                      return tabs.map((item, tabIndex) => {
+                        currentIndex++;
+                        return (
+                          <div key={`ungrouped-${unitIndex}-${tabIndex}`} className={styles.websiteItem}>
+                            <div className={styles.websiteHeader}>
+                              {item.favIconUrl ? (
+                                <img 
+                                  src={item.favIconUrl} 
+                                  alt="" 
+                                  className={styles.favicon}
+                                  onError={(e) => {
+                                    // 如果 favicon 載入失敗，隱藏圖片並顯示占位符
+                                    e.currentTarget.style.display = 'none';
+                                    const placeholder = e.currentTarget.nextElementSibling as HTMLElement;
+                                    if (placeholder) {
+                                      placeholder.style.display = 'inline-block';
+                                    }
+                                  }}
                                 />
-                                <h3 className={styles.websiteTitle}>{item.title}</h3>
-                              </div>
-                              <a
-                                href={item.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className={styles.websiteUrl}
+                              ) : null}
+                              <span 
+                                className={styles.faviconPlaceholder}
+                                style={{ display: item.favIconUrl ? 'none' : 'inline-block' }}
+                              />
+                              <h3 
+                                className={styles.websiteTitle}
+                                onClick={() => handleOpenTab(item.url)}
+                                style={{ cursor: 'pointer' }}
                               >
-                                {item.url}
-                              </a>
-                              {item.note && item.note.trim() && (
-                                <div className={styles.websiteNote}>
-                                  {item.note}
-                                </div>
-                              )}
+                                {item.title}
+                              </h3>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleCopyTabLink(item.url);
+                                }}
+                                className={styles.copyTabButton}
+                                title="複製連結"
+                              >
+                                <svg width="16" height="16" viewBox="0 -960 960 960" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                  <path d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h167q11-35 43-57.5t70-22.5q40 0 71.5 22.5T594-840h166q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm0-80h560v-560h-80v120H280v-120h-80v560Zm280-560q17 0 28.5-11.5T520-800q0-17-11.5-28.5T480-840q-17 0-28.5 11.5T440-800q0 17 11.5 28.5T480-760Z" fill="currentColor" />
+                                </svg>
+                              </button>
                             </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                }
-              }).flat();
-            })()}
+                            {item.note && item.note.trim() && (
+                              <div className={styles.websiteNote}>
+                                {item.note}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      });
+                    } else {
+                      // 群組
+                      const group = unit.data as TabGroup;
+                      const groupStartIndex = currentIndex + 1;
+                      
+                      const isCollapsed = collapsedGroups.has(group.id);
+                      const groupColor = getChromeColor(group.color);
+                      
+                      return (
+                        <div 
+                          key={`group-${group.id}`} 
+                          className={styles.groupContainer}
+                          style={{ borderColor: hexToRgba(groupColor, 0.3) }}
+                        >
+                          <div 
+                            className={styles.groupHeader}
+                            style={{ backgroundColor: hexToRgba(groupColor, 0.1) }}
+                          >
+                            <div className={styles.groupTitleWrapper}>
+                              <button
+                                onClick={() => toggleGroup(group.id)}
+                                className={styles.groupCollapseButton}
+                                aria-label={isCollapsed ? '展開群組' : '收合群組'}
+                              >
+                                {isCollapsed ? (
+                                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                    <path d="M2 2L10 6L2 10V2Z" fill="currentColor" />
+                                  </svg>
+                                ) : (
+                                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                    <path d="M2 2L10 2L6 10L2 2Z" fill="currentColor" />
+                                  </svg>
+                                )}
+                              </button>
+                              <h3 className={styles.groupTitle}>{group.name}</h3>
+                              {group.pinned && <span className={styles.pinnedBadge}>📌</span>}
+                            </div>
+                            <span className={styles.groupTabCount}>
+                              {group.tabs?.length || 0} 個分頁
+                            </span>
+                          </div>
+                          {!isCollapsed && (
+                            <div className={styles.groupTabs}>
+                              {group.tabs?.map((item, tabIndex) => {
+                                currentIndex++;
+                                return (
+                                  <div key={`group-${group.id}-tab-${tabIndex}`} className={styles.websiteItem}>
+                                    <div className={styles.websiteHeader}>
+                                      {item.favIconUrl ? (
+                                        <img 
+                                          src={item.favIconUrl} 
+                                          alt="" 
+                                          className={styles.favicon}
+                                          onError={(e) => {
+                                            // 如果 favicon 載入失敗，隱藏圖片並顯示占位符
+                                            e.currentTarget.style.display = 'none';
+                                            const placeholder = e.currentTarget.nextElementSibling as HTMLElement;
+                                            if (placeholder) {
+                                              placeholder.style.display = 'inline-block';
+                                            }
+                                          }}
+                                        />
+                                      ) : null}
+                                      <span 
+                                        className={styles.faviconPlaceholder}
+                                        style={{ display: item.favIconUrl ? 'none' : 'inline-block' }}
+                                      />
+                                      <h3 
+                                        className={styles.websiteTitle}
+                                        onClick={() => handleOpenTab(item.url)}
+                                        style={{ cursor: 'pointer' }}
+                                      >
+                                        {item.title}
+                                      </h3>
+                                      <button
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleCopyTabLink(item.url);
+                                        }}
+                                        className={styles.copyTabButton}
+                                        title="複製連結"
+                                      >
+                                        <svg width="16" height="16" viewBox="0 -960 960 960" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                          <path d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h167q11-35 43-57.5t70-22.5q40 0 71.5 22.5T594-840h166q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm0-80h560v-560h-80v120H280v-120h-80v560Zm280-560q17 0 28.5-11.5T520-800q0-17-11.5-28.5T480-840q-17 0-28.5 11.5T440-800q0 17 11.5 28.5T480-760Z" fill="currentColor" />
+                                        </svg>
+                                      </button>
+                                    </div>
+                                    {item.note && item.note.trim() && (
+                                      <div className={styles.websiteNote}>
+                                        {item.note}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
+                  }).flat();
+                })()}
+              </div>
+            </section>
+          </main>
+        </div>
+      </div>
+      
+      {/* Toast 容器 */}
+      <div className={styles.toastContainer} aria-live="polite" aria-atomic="true">
+        {toasts.map((toast) => (
+          <div key={toast.id} className={`${styles.toast} ${styles[`toast${toast.type.charAt(0).toUpperCase() + toast.type.slice(1)}`]}`}>
+            <div className={styles.toastContent}>{toast.message}</div>
+            <button
+              className={styles.toastClose}
+              onClick={() => removeToast(toast.id)}
+              aria-label="關閉"
+            >
+              ×
+            </button>
           </div>
-        </div>
-
-        {/* 返回按鈕 */}
-        <div className={styles.footer}>
-          <button onClick={() => router.push('/pages')} className={styles.backButton}>
-            ← 返回搜尋
-          </button>
-        </div>
+        ))}
       </div>
     </div>
   );
