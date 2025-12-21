@@ -233,15 +233,15 @@ export default function MonitorPage() {
       <Navbar />
       
       {/* Explicit padding-top to clear fixed Navbar (h-16 = 64px) */}
-      <main className="flex-grow pt-[88px] pb-12 px-4 sm:px-6">
-        <div className="max-w-6xl mx-auto space-y-8">
+      <main className="flex-grow pt-24 pb-12">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
           
           {/* --- Header Section --- */}
-          <header className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 border-b border-slate-200 pb-6">
+          <header className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 pb-5">
             <div className="space-y-1">
               <div className="flex items-center gap-3">
                 <h1 className="text-3xl font-bold text-slate-900 tracking-tight">Dashboard</h1>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-100">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
                   <span className="relative flex h-2 w-2">
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                     <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
@@ -249,12 +249,12 @@ export default function MonitorPage() {
                   Live
                 </span>
               </div>
-              <p className="text-sm text-slate-500">Real-time usage statistics from extension & web.</p>
+              <p className="text-sm text-slate-500">Real-time usage statistics from extension & web</p>
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
             {lastUpdated && (
-              <span className="hidden sm:inline-block text-xs font-medium text-slate-400 tabular-nums bg-slate-100 px-2 py-1 rounded">
+              <span className="hidden sm:inline-block text-xs font-medium text-slate-400 tabular-nums bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
                 Updated {lastUpdated.toLocaleString('en-US', { 
                   timeZone: 'Asia/Taipei',
                   hour: '2-digit',
@@ -265,13 +265,13 @@ export default function MonitorPage() {
             )}
               <button
                 onClick={handleRefresh}
-                      disabled={loading}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 active:scale-95 transition-all shadow-sm disabled:opacity-70 disabled:cursor-not-allowed whitespace-nowrap"
-                    >
+                disabled={loading}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 active:scale-95 transition-all shadow-sm disabled:opacity-70 disabled:cursor-not-allowed"
+              >
                 <RotateCcw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
                 {loading ? 'Refreshing...' : 'Refresh Data'}
-                    </button>
-                  </div>
+              </button>
+            </div>
           </header>
 
           {error && (
@@ -299,10 +299,9 @@ export default function MonitorPage() {
               <StatCard 
                 label="Total Page Views" 
                 value={overview.totalPageViews} 
-                sub="All /pages views"
+                sub="All '/pages/[id]' views"
                 icon={<Globe className="w-5 h-5 text-purple-600" />}
               />
-              
               <StatCard 
                 label="Total Lists" 
                 value={overview.totalLists} 
@@ -313,40 +312,31 @@ export default function MonitorPage() {
                 value={overview.totalPublishedLists} 
                 icon={<Eye className="w-5 h-5 text-teal-600" />}
               />
-              
-              {/* Memory Card (Spans 1 column on large screens, 2 on small) */}
-              <div className="sm:col-span-2 lg:col-span-1 bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-center h-full min-h-[110px]">
-                <div className="flex items-center gap-2 mb-1">
-                   <div className="p-1.5 bg-slate-50 rounded border border-slate-100"><HardDrive className="w-4 h-4 text-slate-600" /></div>
-                   <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Est. Memory Saved</h4>
-                </div>
-                <div className="flex items-baseline gap-2 mt-1">
-                  <span className="text-3xl font-bold text-slate-900 tracking-tight">{overview.estimatedMemorySavedGB.toFixed(2)}</span>
-                  <span className="text-sm font-medium text-slate-500">GB</span>
-                </div>
-                <div className="mt-1 text-xs text-slate-400">
-                  ~ {overview.estimatedMemorySavedMB.toLocaleString()} MB total based on 75MB/tab
-                </div>
-              </div>
+              <StatCard 
+                label="Est. Memory Saved" 
+                value={`${overview.estimatedMemorySavedGB.toFixed(2)} GB`}
+                sub={`~ ${overview.estimatedMemorySavedMB.toLocaleString()} MB`}
+                icon={<HardDrive className="w-5 h-5 text-slate-600" />}
+              />
             </section>
           )}
 
           {/* --- Charts & Lists Grid --- */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="space-y-6">
             
-            {/* 1. Main Chart (Left) */}
-            <section className="lg:col-span-2 bg-white rounded-xl border border-slate-200 shadow-sm p-6 flex flex-col">
+            {/* 1. Growth Trends Chart - 全寬 */}
+            <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
               <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">Growth Trends</h3>
-                  <p className="text-xs text-slate-500">Cumulative installs vs. Web traffic</p>
-                  </div>
+                  <h3 className="text-lg font-bold text-slate-900">Growth Trends</h3>
+                  <p className="text-xs text-slate-500 mt-1">Cumulative installs vs. Web traffic</p>
+                </div>
                 <div className="flex bg-slate-100 p-1 rounded-lg">
-                  {[7, 14, 30, 90].map((days) => (
+                  {[7, 14, 30].map((days) => (
                     <button
                       key={days}
                       onClick={() => setTrendDays(days)}
-                      className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${
+                      className={`px-4 py-2 text-sm font-medium rounded-md transition-all ${
                         trendDays === days
                           ? 'bg-white text-slate-900 shadow-sm ring-1 ring-black/5'
                           : 'text-slate-500 hover:text-slate-700'
@@ -358,7 +348,7 @@ export default function MonitorPage() {
                 </div>
               </div>
 
-              <div className="h-[320px] w-full mt-auto">
+              <div className="w-full h-[400px]">
                 {trends.length > 0 ? (
                   <ResponsiveContainer width="100%" height="100%">
                     <AreaChart data={chartData}>
@@ -391,91 +381,112 @@ export default function MonitorPage() {
               </div>
             </section>
 
-            {/* 2. Lists Column (Right) */}
-            <div className="space-y-6">
+            {/* 2. Top Countries and Top Domains - 各佔一半 */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               
               {/* Geo Card */}
-              <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 flex flex-col h-[380px]">
-                <h3 className="text-base font-bold text-slate-900 mb-4 flex items-center gap-2">
-                  <Globe className="w-4 h-4 text-indigo-500" />
-                  Top Countries
-                </h3>
-                <div className="flex-grow overflow-y-auto pr-2 custom-scrollbar space-y-4">
-                  {geo?.countryDistribution.map((c, idx) => (
-                    <div key={c.country} className="w-full">
-                      <div className="flex justify-between items-end text-sm mb-1.5 w-full">
-                        <div className="flex items-center gap-3">
-                          <span className="flex items-center justify-center w-5 h-5 rounded bg-slate-100 text-[10px] font-bold text-slate-500">
-                            {idx + 1}
-                          </span>
-                          <span className="font-medium text-slate-700 truncate max-w-[120px]" title={c.country}>
-                            {c.country}
-                          </span>
+              <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 flex flex-col h-[450px]">
+                <div className="flex items-center gap-2 mb-5">
+                  <div className="p-2 bg-indigo-50 rounded-lg">
+                    <Globe className="w-5 h-5 text-indigo-600" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">Top Countries</h3>
+                    <p className="text-xs text-slate-500">User distribution</p>
+                  </div>
+                </div>
+                
+                <div className="flex-1 overflow-y-auto pr-2 space-y-3 scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
+                  {geo?.countryDistribution.map((c, idx) => {
+                    const percentage = (c.count / (geo.countryDistribution[0]?.count || 1)) * 100;
+                    return (
+                      <div key={c.country} className="group">
+                        <div className="flex justify-between items-center text-sm mb-2">
+                          <div className="flex items-center gap-3">
+                            <span className="flex items-center justify-center w-6 h-6 rounded-lg bg-slate-100 text-[11px] font-bold text-slate-600 group-hover:bg-indigo-100 group-hover:text-indigo-700 transition-colors">
+                              {idx + 1}
+                            </span>
+                            <span className="font-medium text-slate-700 group-hover:text-slate-900 transition-colors" title={c.country}>
+                              {c.country}
+                            </span>
+                          </div>
+                          <span className="font-bold text-slate-900 tabular-nums">{c.count}</span>
                         </div>
-                        <span className="font-bold text-slate-900">{c.count}</span>
+                        <div className="relative h-2.5 w-full bg-slate-100 rounded-full overflow-hidden shadow-inner">
+                          <div 
+                            className="absolute inset-y-0 left-0 bg-gradient-to-r from-indigo-500 to-indigo-400 rounded-full transition-all duration-500 ease-out shadow-sm" 
+                            style={{ 
+                              width: `${percentage}%`, 
+                              minWidth: percentage > 0 ? '4px' : '0' 
+                            }}
+                          />
+                        </div>
                       </div>
-                      {/* Explicit Progress Bar Container */}
-                      <div className="relative h-2 w-full bg-slate-100 rounded-full overflow-hidden">
-                        {(() => {
-                          const percentage = (c.count / (geo.countryDistribution[0]?.count || 1)) * 100;
-                          return (
-                            <div 
-                              className="absolute inset-y-0 left-0 bg-indigo-500 rounded-full transition-all duration-300" 
-                              style={{ width: `${percentage}%`, minWidth: percentage > 0 ? '2px' : '0' }}
-                            />
-                          );
-                        })()}
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                   {(!geo?.countryDistribution || geo.countryDistribution.length === 0) && (
-                     <div className="text-center py-10 text-slate-400 text-sm">No data yet</div>
+                    <div className="flex flex-col items-center justify-center h-full text-slate-400 text-sm">
+                      <Globe className="w-12 h-12 mb-2 opacity-20" />
+                      <p>No data yet</p>
+                    </div>
                   )}
                 </div>
               </section>
 
               {/* Domains Card */}
               {domains && (
-                <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 flex flex-col h-[380px]">
-                  <h3 className="text-base font-bold text-slate-900 mb-4 flex items-center gap-2">
-                    <List className="w-4 h-4 text-emerald-500" />
-                    Top Domains
-                  </h3>
-                  <div className="flex-grow overflow-y-auto pr-2 custom-scrollbar space-y-4">
+                <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 flex flex-col h-[450px]">
+                  <div className="flex items-center gap-2 mb-5">
+                    <div className="p-2 bg-emerald-50 rounded-lg">
+                      <List className="w-5 h-5 text-emerald-600" />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-bold text-slate-900">Top Domains</h3>
+                      <p className="text-xs text-slate-500">Most saved sites</p>
+                    </div>
+                  </div>
+                  
+                  <div className="flex-1 overflow-y-auto pr-2 space-y-3 scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
                     {domains.topDomains.slice(0, 20).map((d, idx) => {
                       const max = domains.topDomains[0]?.count || 1;
                       const percent = (d.count / max) * 100;
                       return (
-                        <div key={d.domain} className="w-full">
-                           <div className="flex justify-between items-end text-sm mb-1.5 w-full">
+                        <div key={d.domain} className="group">
+                          <div className="flex justify-between items-center text-sm mb-2">
                             <div className="flex items-center gap-3 min-w-0 flex-1">
-                              <span className="flex-shrink-0 flex items-center justify-center w-5 h-5 rounded bg-slate-100 text-[10px] font-bold text-slate-500">
+                              <span className="flex-shrink-0 flex items-center justify-center w-6 h-6 rounded-lg bg-slate-100 text-[11px] font-bold text-slate-600 group-hover:bg-emerald-100 group-hover:text-emerald-700 transition-colors">
                                 {idx + 1}
                               </span>
-                              <span className="font-medium text-slate-700 truncate font-mono text-xs block max-w-[150px]" title={d.domain}>
+                              <span className="font-medium text-slate-700 group-hover:text-slate-900 transition-colors truncate font-mono text-xs" title={d.domain}>
                                 {d.domain}
                               </span>
                             </div>
-                            <span className="flex-shrink-0 font-bold text-slate-900 ml-2">{d.count}</span>
+                            <span className="flex-shrink-0 font-bold text-slate-900 ml-3 tabular-nums">{d.count}</span>
                           </div>
-                          <div className="relative h-2 w-full bg-slate-100 rounded-full overflow-hidden">
+                          <div className="relative h-2.5 w-full bg-slate-100 rounded-full overflow-hidden shadow-inner">
                             <div 
-                              className="absolute inset-y-0 left-0 bg-emerald-500 rounded-full transition-all duration-300" 
-                              style={{ width: `${percent}%`, minWidth: percent > 0 ? '2px' : '0' }}
+                              className="absolute inset-y-0 left-0 bg-gradient-to-r from-emerald-500 to-emerald-400 rounded-full transition-all duration-500 ease-out shadow-sm" 
+                              style={{ 
+                                width: `${percent}%`, 
+                                minWidth: percent > 0 ? '4px' : '0' 
+                              }}
                             />
                           </div>
                         </div>
                       );
                     })}
                     {domains.topDomains.length === 0 && (
-                      <div className="text-center py-10 text-slate-400 text-sm">No domain data yet</div>
+                      <div className="flex flex-col items-center justify-center h-full text-slate-400 text-sm">
+                        <List className="w-12 h-12 mb-2 opacity-20" />
+                        <p>No domain data yet</p>
+                      </div>
                     )}
                   </div>
                 </section>
               )}
 
-                </div>
-              </div>
+            </div>
+          </div>
 
         </div>
       </main>
@@ -486,24 +497,26 @@ export default function MonitorPage() {
 // Helper Component: Robust StatCard
 function StatCard({ label, value, sub, icon }: any) {
   return (
-    <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between h-full min-h-[110px]">
-      <div className="flex justify-between items-start w-full">
-        <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider truncate mr-2">
+    <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow h-full min-h-[110px] flex flex-col justify-between">
+      <div className="flex items-start justify-between gap-3 mb-3">
+        <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider leading-tight flex-shrink-0">
           {label}
-        </span>
-        <div className="flex-shrink-0 p-2 bg-slate-50 rounded-lg border border-slate-100 text-slate-600">
+        </h4>
+        <div className="p-1.5 bg-slate-50 rounded border border-slate-100 flex-shrink-0">
           {icon}
         </div>
       </div>
-      <div className="mt-2">
-        <div className="text-3xl font-bold text-slate-900 tracking-tight leading-none whitespace-nowrap">
-          {value?.toLocaleString() ?? 0}
+      <div className="mt-auto">
+        <div className="flex items-baseline gap-2 flex-wrap">
+          <span className="text-3xl font-bold text-slate-900 tracking-tight tabular-nums">
+            {typeof value === 'number' ? value.toLocaleString() : value}
+          </span>
+          {sub && (
+            <span className="text-sm font-medium text-slate-500 whitespace-nowrap">
+              {sub}
+            </span>
+          )}
         </div>
-        {sub && (
-          <div className="text-xs text-slate-400 mt-1.5 font-medium truncate">
-            {sub}
-          </div>
-        )}
       </div>
     </div>
   );

@@ -5,7 +5,7 @@ import { ArrowRight, Download, BarChart3 } from 'lucide-react';
 
 export default function Hero() {
   return (
-    <section className="pt-32 pb-20 px-4 sm:px-6 lg:px-8">
+    <section className="pt-8 pb-20 px-4 sm:px-6 lg:px-8">
       <div className="max-w-7xl mx-auto">
         <div className="text-center">
           {/* Headline */}
