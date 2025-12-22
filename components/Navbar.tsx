@@ -7,10 +7,11 @@ export default function Navbar() {
   const pathname = usePathname();
 
   return (
-    <nav className="fixed top-0 left-0 right-0 bg-white border-b border-slate-200 shadow-sm z-50" style={{ height: '4rem' }}>
-      <div className="h-full w-full mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between">
+    <nav className="fixed top-0 left-0 right-0 h-16 bg-white border-b border-slate-200 shadow-sm z-50">
+      {/* 恢復左右留白，讓 Navbar 視覺上更平衡 */}
+      <div className="h-full w-full flex items-center justify-between" style={{ paddingLeft: '2rem', paddingRight: '2rem' }}>
         {/* 左側：Logo 和服務名稱 */}
-        <div className="flex items-center gap-3" style={{ marginLeft: '2rem' }}>
+        <div className="flex items-center gap-3">
           <div className="flex items-center gap-3">
             <svg
               width="40"
@@ -38,7 +39,7 @@ export default function Navbar() {
         </div>
 
         {/* 右側：導航按鈕 */}
-        <div className="flex items-center gap-6" style={{ marginRight: '2rem' }}>
+        <div className="flex items-center gap-6">
           <Link
             href="/"
             className={`text-md transition-all duration-200 px-3 py-2 rounded-md ${

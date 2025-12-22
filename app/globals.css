@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+/* 確保動畫可用 - 為 Live 按鈕的 animate-ping 提供支援 */
+@keyframes ping {
+  75%, 100% {
+    transform: scale(2);
+    opacity: 0;
+  }
+}
+
 * {
   box-sizing: border-box;
   padding: 0;
@@ -8,8 +16,11 @@
 
 html,
 body {
+  width: 100%;
   max-width: 100vw;
   overflow-x: hidden;
+  margin: 0;
+  padding: 0;
 }
 
 body {

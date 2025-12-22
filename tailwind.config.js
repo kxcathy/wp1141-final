@@ -24,6 +24,23 @@ module.exports = {
           900: '#0c4a6e',
         },
       },
+      // 明確啟用動畫 - 確保 animate-ping 和 animate-spin 正常工作
+      animation: {
+        ping: 'ping 1s cubic-bezier(0, 0, 0.2, 1) infinite',
+        spin: 'spin 1s linear infinite',
+      },
+      keyframes: {
+        ping: {
+          '75%, 100%': {
+            transform: 'scale(2)',
+            opacity: '0',
+          },
+        },
+        spin: {
+          '0%': { transform: 'rotate(0deg)' },
+          '100%': { transform: 'rotate(360deg)' },
+        },
+      },
     },
   },
   plugins: [],

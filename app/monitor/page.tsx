@@ -37,6 +37,7 @@ interface GeoData {
   taiwanPercentage: number;
   isTaiwanMajority: boolean;
   countryDistribution: { country: string; count: number }[];
+  cityDistribution: { city: string; country: string; count: number }[];
 }
 
 interface DomainData {
@@ -52,7 +53,7 @@ export default function MonitorPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
-  const [trendDays, setTrendDays] = useState<number>(30);
+  const [trendDays, setTrendDays] = useState<number>(7);
 
   // 移除 pageview tracking - 只在查看特定清單時追蹤
 
@@ -228,20 +229,209 @@ export default function MonitorPage() {
                         }
   };
 
+  // === TEMP: simplified layout for debugging Navbar overlap ===
+  // === TEMP: simplified layout for debugging Navbar overlap + Button & Card spacing ===
+// return (
+//   <div className="min-h-screen flex flex-col bg-[#f8fafc]">
+//     <Navbar />
+
+//     <main
+//       className="flex-grow w-full"
+//       style={{ paddingTop: 'calc(4rem + 16px)', paddingBottom: '3rem' }}
+//     >
+//       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+        
+//         {/* --- Header Section --- */}
+//         <header className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 pb-5">
+//           <div className="space-y-1">
+//             <div className="flex items-center gap-3">
+//               <h1 className="text-3xl font-bold text-slate-900 tracking-tight">
+//                 Dashboard
+//               </h1>
+//               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+//                 <span className="relative flex h-2 w-2">
+//                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+//                   <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+//                 </span>
+//                 Live
+//               </span>
+//             </div>
+//             <p className="text-sm text-slate-500">
+//               Real-time usage statistics from extension &amp; web
+//             </p>
+//           </div>
+
+//           <div className="flex flex-wrap items-center gap-3">
+//             {lastUpdated && (
+//               <span className="hidden sm:inline-block text-xs font-medium text-slate-400 tabular-nums bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
+//                 Updated{' '}
+//                 {lastUpdated.toLocaleString('en-US', {
+//                   timeZone: 'Asia/Taipei',
+//                   hour: '2-digit',
+//                   minute: '2-digit',
+//                   second: '2-digit',
+//                 })}
+//               </span>
+//             )}
+            
+//             {/* === 測試按鈕範例：改進版 Refresh Data === */}
+//             <button
+//               onClick={handleRefresh}
+//               disabled={loading}
+//               className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 active:scale-95 transition-all shadow-sm disabled:opacity-70 disabled:cursor-not-allowed"
+//             >
+//               <RotateCcw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+//               {loading ? 'Refreshing...' : 'Refresh Data'}
+//             </button>
+//           </div>
+//         </header>
+
+//         {/* === 測試區域：按鈕和卡片範例 === */}
+//         {/* === 測試區域：按鈕和卡片範例（使用 inline styles） === */}
+//         <div className="space-y-8">
+          
+//           {/* 按鈕測試區 */}
+//           <section className="bg-slate-50 p-6 rounded-lg border border-slate-200">
+//             <h2 className="text-lg font-bold text-slate-900 mb-4">按鈕測試（Inline Styles）</h2>
+//             <div className="flex flex-wrap gap-4">
+              
+//               {/* 原始按鈕（對照組）- 使用 Tailwind */}
+//               <button className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-all shadow-sm">
+//                 <RotateCcw className="w-4 h-4" />
+//                 原始按鈕 (Tailwind px-4 py-2)
+//               </button>
+              
+//               {/* 改進按鈕（測試組）- 使用 inline style */}
+//               <button 
+//                 className="inline-flex items-center gap-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-all shadow-sm"
+//                 style={{ paddingLeft: '1.5rem', paddingRight: '1.5rem', paddingTop: '0.625rem', paddingBottom: '0.625rem' }}
+//               >
+//                 <RotateCcw className="w-4 h-4" />
+//                 改進按鈕 (Inline px-6 py-2.5)
+//               </button>
+              
+//               {/* Trends 切換按鈕範例 - 使用 inline style */}
+//               <div className="flex bg-slate-100 p-1 rounded-lg">
+//                 <button 
+//                   className="text-sm font-medium rounded-md transition-all bg-white text-slate-900 shadow-sm ring-1 ring-black/5"
+//                   style={{ paddingLeft: '1.25rem', paddingRight: '1.25rem', paddingTop: '0.625rem', paddingBottom: '0.625rem' }}
+//                 >
+//                   7d (Inline px-5 py-2.5)
+//                 </button>
+//                 <button 
+//                   className="text-sm font-medium rounded-md transition-all text-slate-500 hover:text-slate-700"
+//                   style={{ paddingLeft: '1.25rem', paddingRight: '1.25rem', paddingTop: '0.625rem', paddingBottom: '0.625rem' }}
+//                 >
+//                   14d
+//                 </button>
+//                 <button 
+//                   className="text-sm font-medium rounded-md transition-all text-slate-500 hover:text-slate-700"
+//                   style={{ paddingLeft: '1.25rem', paddingRight: '1.25rem', paddingTop: '0.625rem', paddingBottom: '0.625rem' }}
+//                 >
+//                   30d
+//                 </button>
+//               </div>
+//             </div>
+//           </section>
+
+//           {/* 卡片測試區 */}
+//           <section className="bg-slate-50 p-6 rounded-lg border border-slate-200">
+//             <h2 className="text-lg font-bold text-slate-900 mb-4">卡片測試（Inline Styles）</h2>
+//             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              
+//               {/* 原始卡片（對照組）- 使用 Tailwind */}
+//               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow h-full min-h-[110px] flex flex-col justify-between">
+//                 <div className="flex items-start justify-between gap-3 mb-3">
+//                   <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider leading-tight flex-shrink-0">
+//                     TOTAL INSTALLS
+//                   </h4>
+//                   <div className="p-1.5 bg-slate-50 rounded border border-slate-100 flex-shrink-0">
+//                     <Download className="w-5 h-5 text-indigo-600" />
+//                   </div>
+//                 </div>
+//                 <div className="mt-auto">
+//                   <div className="flex items-baseline gap-2 flex-wrap">
+//                     <span className="text-3xl font-bold text-slate-900 tracking-tight tabular-nums">
+//                       1,247
+//                     </span>
+//                     <span className="text-sm font-medium text-slate-500 whitespace-nowrap">
+//                       Unique IDs
+//                     </span>
+//                   </div>
+//                 </div>
+//               </div>
+
+//               {/* 改進卡片（測試組）- 使用 inline style */}
+//               <div 
+//                 className="bg-white rounded-xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow h-full flex flex-col justify-between"
+//                 style={{ 
+//                   paddingLeft: '1.5rem', 
+//                   paddingRight: '1.5rem', 
+//                   paddingTop: '1.25rem', 
+//                   paddingBottom: '1.25rem',
+//                   minHeight: '120px'
+//                 }}
+//               >
+//                 <div className="flex items-start justify-between gap-3" style={{ marginBottom: '1rem' }}>
+//                   <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider leading-tight flex-shrink-0">
+//                     TOTAL INSTALLS
+//                   </h4>
+//                   <div className="p-1.5 bg-slate-50 rounded border border-slate-100 flex-shrink-0">
+//                     <Download className="w-5 h-5 text-indigo-600" />
+//                   </div>
+//                 </div>
+//                 <div className="mt-auto">
+//                   <div className="flex items-baseline gap-2 flex-wrap">
+//                     <span 
+//                       className="font-bold text-slate-900 tracking-tight tabular-nums"
+//                       style={{ fontSize: '1.875rem' }}
+//                     >
+//                       1,247
+//                     </span>
+//                     <span className="text-sm font-medium text-slate-500 whitespace-nowrap">
+//                       Unique IDs
+//                     </span>
+//                   </div>
+//                 </div>
+//               </div>
+
+//               {/* 使用 StatCard 組件的範例 */}
+//               <StatCard 
+//                 label="Weekly Active" 
+//                 value={10} 
+//                 sub="Last 7 days"
+//                 icon={<Users className="w-5 h-5 text-emerald-600" />}
+//               />
+              
+//             </div>
+//           </section>
+
+//         </div>
+//       </div>
+//     </main>
+//   </div>
+// );
+
   return (
     <div className="min-h-screen flex flex-col bg-[#f8fafc]">
       <Navbar />
       
-      {/* Explicit padding-top to clear fixed Navbar (h-16 = 64px) */}
-      <main className="flex-grow pt-24 pb-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+      {/* 使用與極簡版相同的 padding 策略：Navbar 高度 (4rem) + 額外間距 (16px) */}
+      <main
+        className="flex-grow w-full"
+        style={{ paddingTop: 'calc(4rem + 16px)', paddingBottom: '3rem' }}
+      >
+        <div className="max-w-7xl mx-auto" style={{ paddingLeft: '2rem', paddingRight: '2rem' }}>
           
           {/* --- Header Section --- */}
-          <header className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 pb-5">
-            <div className="space-y-1">
-              <div className="flex items-center gap-3">
+          <header className="flex flex-col lg:flex-row lg:items-end justify-between border-b border-slate-200" style={{ gap: '1.25rem', paddingBottom: '1.5rem', marginBottom: '1.75rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              <div className="flex items-center" style={{ gap: '1rem' }}>
                 <h1 className="text-3xl font-bold text-slate-900 tracking-tight">Dashboard</h1>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <span 
+                  className="inline-flex items-center rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200"
+                  style={{ gap: '0.5rem', paddingLeft: '0.75rem', paddingRight: '0.75rem', paddingTop: '0.375rem', paddingBottom: '0.375rem' }}
+                >
                   <span className="relative flex h-2 w-2">
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                     <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
@@ -254,7 +444,10 @@ export default function MonitorPage() {
 
             <div className="flex flex-wrap items-center gap-3">
             {lastUpdated && (
-              <span className="hidden sm:inline-block text-xs font-medium text-slate-400 tabular-nums bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
+              <span 
+                className="hidden sm:inline-block text-xs font-medium text-slate-400 tabular-nums bg-slate-50 rounded-lg border border-slate-200"
+                style={{ paddingLeft: '0.75rem', paddingRight: '0.75rem', paddingTop: '0.375rem', paddingBottom: '0.375rem' }}
+              >
                 Updated {lastUpdated.toLocaleString('en-US', { 
                   timeZone: 'Asia/Taipei',
                   hour: '2-digit',
@@ -266,7 +459,8 @@ export default function MonitorPage() {
               <button
                 onClick={handleRefresh}
                 disabled={loading}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 active:scale-95 transition-all shadow-sm disabled:opacity-70 disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 active:scale-95 transition-all shadow-sm disabled:opacity-70 disabled:cursor-not-allowed"
+                style={{ paddingLeft: '1.5rem', paddingRight: '1.5rem', paddingTop: '0.375rem', paddingBottom: '0.375rem' }}
               >
                 <RotateCcw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
                 {loading ? 'Refreshing...' : 'Refresh Data'}
@@ -275,72 +469,128 @@ export default function MonitorPage() {
           </header>
 
           {error && (
-            <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 flex items-center gap-3">
+            <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 flex items-center gap-3" style={{ marginBottom: '1.75rem' }}>
                <div className="w-2 h-2 rounded-full bg-red-500 flex-shrink-0" />
                <p>{error}</p>
               </div>
           )}
 
           {/* --- Overview Cards (KPIs) --- */}
-          {overview && (
-            <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              <StatCard 
-                label="Total Installs" 
-                value={overview.totalInstalls} 
-                sub="Unique IDs"
-                icon={<Download className="w-5 h-5 text-indigo-600" />}
-              />
-              <StatCard 
-                label="Weekly Active" 
-                value={overview.weeklyActiveUsers} 
-                sub="Last 7 days"
-                icon={<Users className="w-5 h-5 text-emerald-600" />}
-              />
-              <StatCard 
-                label="Total Page Views" 
-                value={overview.totalPageViews} 
-                sub="All '/pages/[id]' views"
-                icon={<Globe className="w-5 h-5 text-purple-600" />}
-              />
-              <StatCard 
-                label="Total Lists" 
-                value={overview.totalLists} 
-                icon={<List className="w-5 h-5 text-amber-600" />}
-              />
-              <StatCard 
-                label="Published Lists" 
-                value={overview.totalPublishedLists} 
-                icon={<Eye className="w-5 h-5 text-teal-600" />}
-              />
-              <StatCard 
-                label="Est. Memory Saved" 
-                value={`${overview.estimatedMemorySavedGB.toFixed(2)} GB`}
-                sub={`~ ${overview.estimatedMemorySavedMB.toLocaleString()} MB`}
-                icon={<HardDrive className="w-5 h-5 text-slate-600" />}
-              />
-            </section>
-          )}
+          <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" style={{ marginBottom: '2rem' }}>
+            {overview ? (
+              <>
+                <StatCard 
+                  label="Total Installs" 
+                  value={overview.totalInstalls} 
+                  sub="Unique IDs"
+                  icon={<Download className="w-5 h-5 text-indigo-600" />}
+                />
+                <StatCard 
+                  label="Weekly Active" 
+                  value={overview.weeklyActiveUsers} 
+                  sub="Last 7 days"
+                  icon={<Users className="w-5 h-5 text-emerald-600" />}
+                />
+                <StatCard 
+                  label="Total Page Views" 
+                  value={overview.totalPageViews} 
+                  sub="All '/pages/[id]' views"
+                  icon={<Globe className="w-5 h-5 text-purple-600" />}
+                />
+                <StatCard 
+                  label="Total Lists" 
+                  value={overview.totalLists} 
+                  icon={<List className="w-5 h-5 text-amber-600" />}
+                />
+                <StatCard 
+                  label="Published Lists" 
+                  value={overview.totalPublishedLists} 
+                  icon={<Eye className="w-5 h-5 text-teal-600" />}
+                />
+                <StatCard 
+                  label="Est. Memory Saved" 
+                  value={`${overview.estimatedMemorySavedGB.toFixed(2)} GB`}
+                  sub={`~ ${overview.estimatedMemorySavedMB.toLocaleString()} MB • assumes ~75 MB saved per tab`}
+                  icon={<HardDrive className="w-5 h-5 text-slate-600" />}
+                />
+              </>
+            ) : (
+              <>
+                <StatCard 
+                  label="Total Installs" 
+                  value={loading ? "..." : "0"} 
+                  sub="Unique IDs"
+                  icon={<Download className="w-5 h-5 text-indigo-600" />}
+                />
+                <StatCard 
+                  label="Weekly Active" 
+                  value={loading ? "..." : "0"} 
+                  sub="Last 7 days"
+                  icon={<Users className="w-5 h-5 text-emerald-600" />}
+                />
+                <StatCard 
+                  label="Total Page Views" 
+                  value={loading ? "..." : "0"} 
+                  sub="All '/pages/[id]' views"
+                  icon={<Globe className="w-5 h-5 text-purple-600" />}
+                />
+                <StatCard 
+                  label="Total Lists" 
+                  value={loading ? "..." : "0"} 
+                  icon={<List className="w-5 h-5 text-amber-600" />}
+                />
+                <StatCard 
+                  label="Published Lists" 
+                  value={loading ? "..." : "0"} 
+                  icon={<Eye className="w-5 h-5 text-teal-600" />}
+                />
+                <StatCard 
+                  label="Est. Memory Saved" 
+                  value={loading ? "..." : "0.00 GB"}
+                  sub="~ 0 MB • assumes ~75 MB saved per tab"
+                  icon={<HardDrive className="w-5 h-5 text-slate-600" />}
+                />
+              </>
+            )}
+          </section>
 
           {/* --- Charts & Lists Grid --- */}
-          <div className="space-y-6">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
             
             {/* 1. Growth Trends Chart - 全寬 */}
-            <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
-              <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+            <section 
+              className="bg-white rounded-xl border border-slate-200 shadow-sm"
+              style={{ padding: '1.75rem' }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-4" style={{ marginBottom: '1.75rem' }}>
                 <div>
                   <h3 className="text-lg font-bold text-slate-900">Growth Trends</h3>
-                  <p className="text-xs text-slate-500 mt-1">Cumulative installs vs. Web traffic</p>
+                  <p className="text-xs text-slate-500" style={{ marginTop: '0.375rem' }}>Cumulative installs vs. Web traffic</p>
                 </div>
+                
+                {/* Legend */}
+                <div className="flex items-center gap-4" style={{ flex: '1', justifyContent: 'center', minWidth: '300px' }}>
+                  <div className="flex items-center gap-2">
+                    <div style={{ width: '12px', height: '3px', backgroundColor: '#6366f1', borderRadius: '2px' }}></div>
+                    <span className="text-xs text-slate-600">Cumulative install count</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div style={{ width: '12px', height: '3px', backgroundColor: '#10b981', borderRadius: '2px' }}></div>
+                    <span className="text-xs text-slate-600">Daily web visitors (unique devices)</span>
+                  </div>
+                </div>
+                
                 <div className="flex bg-slate-100 p-1 rounded-lg">
                   {[7, 14, 30].map((days) => (
                     <button
                       key={days}
                       onClick={() => setTrendDays(days)}
-                      className={`px-4 py-2 text-sm font-medium rounded-md transition-all ${
+                      className={`text-sm font-medium rounded-md transition-all ${
                         trendDays === days
                           ? 'bg-white text-slate-900 shadow-sm ring-1 ring-black/5'
                           : 'text-slate-500 hover:text-slate-700'
                       }`}
+                      style={{ paddingLeft: '1rem', paddingRight: '1rem', paddingTop: '0.5rem', paddingBottom: '0.5rem' }}
                     >
                       {days}d
                     </button>
@@ -375,7 +625,7 @@ export default function MonitorPage() {
                   </ResponsiveContainer>
                 ) : (
                   <div className="h-full flex items-center justify-center text-slate-400 text-sm bg-slate-50/50 rounded-lg border border-dashed border-slate-200">
-                    No trend data available
+                    {loading ? 'Loading trend data...' : 'No trend data available'}
                   </div>
                 )}
               </div>
@@ -385,75 +635,90 @@ export default function MonitorPage() {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               
               {/* Geo Card */}
-              <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 flex flex-col h-[450px]">
-                <div className="flex items-center gap-2 mb-5">
+              <section 
+                className="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col"
+                style={{ padding: '1.75rem', minHeight: '670px', height: '670px' }}
+              >
+                <div className="flex items-center gap-2" style={{ marginBottom: '1.5rem' }}>
                   <div className="p-2 bg-indigo-50 rounded-lg">
                     <Globe className="w-5 h-5 text-indigo-600" />
                   </div>
                   <div>
-                    <h3 className="text-base font-bold text-slate-900">Top Countries</h3>
-                    <p className="text-xs text-slate-500">User distribution</p>
+                    <h3 className="text-base font-bold text-slate-900">Top Cities</h3>
+                    <p className="text-xs text-slate-500">User distribution by last active location</p>
                   </div>
                 </div>
                 
-                <div className="flex-1 overflow-y-auto pr-2 space-y-3 scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
-                  {geo?.countryDistribution.map((c, idx) => {
-                    const percentage = (c.count / (geo.countryDistribution[0]?.count || 1)) * 100;
+                <div className="flex-1 overflow-y-auto pr-2 scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
+                  {geo?.cityDistribution?.map((c, idx) => {
+                    const items = geo.cityDistribution;
+                    const max = items[0]?.count || 1;
+                    const percentage = (c.count / max) * 100;
+                    const displayCountry = c.country === 'TW' ? 'Taiwan' : c.country;
+                    // Decode URL-encoded city names (e.g., %20 -> space)
+                    const decodedCity = c.city ? decodeURIComponent(c.city.replace(/\+/g, ' ')) : c.city;
+                    const label = `${displayCountry}/${decodedCity}`;
                     return (
-                      <div key={c.country} className="group">
-                        <div className="flex justify-between items-center text-sm mb-2">
-                          <div className="flex items-center gap-3">
+                      <div key={`${c.country}-${c.city}`} className="group" style={{ marginBottom: '1rem' }}>
+                        <div className="flex justify-between items-center text-sm" style={{ marginBottom: '0.375rem' }}>
+                          <div className="flex items-center" style={{ gap: '0.875rem' }}>
                             <span className="flex items-center justify-center w-6 h-6 rounded-lg bg-slate-100 text-[11px] font-bold text-slate-600 group-hover:bg-indigo-100 group-hover:text-indigo-700 transition-colors">
                               {idx + 1}
                             </span>
-                            <span className="font-medium text-slate-700 group-hover:text-slate-900 transition-colors" title={c.country}>
-                              {c.country}
+                            <span
+                              className="font-medium text-slate-700 group-hover:text-slate-900 transition-colors"
+                              title={label}
+                            >
+                              {label}
                             </span>
                           </div>
                           <span className="font-bold text-slate-900 tabular-nums">{c.count}</span>
                         </div>
                         <div className="relative h-2.5 w-full bg-slate-100 rounded-full overflow-hidden shadow-inner">
-                          <div 
-                            className="absolute inset-y-0 left-0 bg-gradient-to-r from-indigo-500 to-indigo-400 rounded-full transition-all duration-500 ease-out shadow-sm" 
-                            style={{ 
-                              width: `${percentage}%`, 
-                              minWidth: percentage > 0 ? '4px' : '0' 
+                          <div
+                            className="absolute inset-y-0 left-0 bg-gradient-to-r from-indigo-500 to-indigo-400 rounded-full transition-all duration-500 ease-out shadow-sm"
+                            style={{
+                              width: `${percentage}%`,
+                              minWidth: percentage > 0 ? '4px' : '0',
                             }}
                           />
                         </div>
                       </div>
                     );
                   })}
-                  {(!geo?.countryDistribution || geo.countryDistribution.length === 0) && (
+                  {(!geo?.cityDistribution || geo.cityDistribution.length === 0) && (
                     <div className="flex flex-col items-center justify-center h-full text-slate-400 text-sm">
                       <Globe className="w-12 h-12 mb-2 opacity-20" />
-                      <p>No data yet</p>
+                      <p>{loading ? 'Loading...' : 'No data yet'}</p>
                     </div>
                   )}
                 </div>
               </section>
 
               {/* Domains Card */}
-              {domains && (
-                <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 flex flex-col h-[450px]">
-                  <div className="flex items-center gap-2 mb-5">
-                    <div className="p-2 bg-emerald-50 rounded-lg">
-                      <List className="w-5 h-5 text-emerald-600" />
-                    </div>
-                    <div>
-                      <h3 className="text-base font-bold text-slate-900">Top Domains</h3>
-                      <p className="text-xs text-slate-500">Most saved sites</p>
-                    </div>
+              <section 
+                className="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col"
+                style={{ padding: '1.75rem', minHeight: '670px', height: '670px' }}
+              >
+                <div className="flex items-center gap-2" style={{ marginBottom: '1.5rem' }}>
+                  <div className="p-2 bg-emerald-50 rounded-lg">
+                    <List className="w-5 h-5 text-emerald-600" />
                   </div>
-                  
-                  <div className="flex-1 overflow-y-auto pr-2 space-y-3 scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
-                    {domains.topDomains.slice(0, 20).map((d, idx) => {
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">Top Domains</h3>
+                    <p className="text-xs text-slate-500">Most saved sites</p>
+                  </div>
+                </div>
+                
+                <div className="flex-1 overflow-y-auto pr-2 scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
+                  {domains && domains.topDomains.length > 0 ? (
+                    domains.topDomains.slice(0, 10).map((d, idx) => {
                       const max = domains.topDomains[0]?.count || 1;
                       const percent = (d.count / max) * 100;
                       return (
-                        <div key={d.domain} className="group">
-                          <div className="flex justify-between items-center text-sm mb-2">
-                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div key={d.domain} className="group" style={{ marginBottom: '0.875rem' }}>
+                          <div className="flex justify-between items-center text-sm" style={{ marginBottom: '0.375rem' }}>
+                            <div className="flex items-center min-w-0 flex-1" style={{ gap: '0.875rem' }}>
                               <span className="flex-shrink-0 flex items-center justify-center w-6 h-6 rounded-lg bg-slate-100 text-[11px] font-bold text-slate-600 group-hover:bg-emerald-100 group-hover:text-emerald-700 transition-colors">
                                 {idx + 1}
                               </span>
@@ -474,16 +739,15 @@ export default function MonitorPage() {
                           </div>
                         </div>
                       );
-                    })}
-                    {domains.topDomains.length === 0 && (
-                      <div className="flex flex-col items-center justify-center h-full text-slate-400 text-sm">
-                        <List className="w-12 h-12 mb-2 opacity-20" />
-                        <p>No domain data yet</p>
-                      </div>
-                    )}
-                  </div>
-                </section>
-              )}
+                    })
+                  ) : (
+                    <div className="flex flex-col items-center justify-center h-full text-slate-400 text-sm">
+                      <List className="w-12 h-12 mb-2 opacity-20" />
+                      <p>{loading ? 'Loading...' : 'No domain data yet'}</p>
+                    </div>
+                  )}
+                </div>
+              </section>
 
             </div>
           </div>
@@ -497,8 +761,17 @@ export default function MonitorPage() {
 // Helper Component: Robust StatCard
 function StatCard({ label, value, sub, icon }: any) {
   return (
-    <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow h-full min-h-[110px] flex flex-col justify-between">
-      <div className="flex items-start justify-between gap-3 mb-3">
+    <div 
+      className="bg-white rounded-xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow h-full flex flex-col justify-between"
+      style={{ 
+        paddingLeft: '1.5rem', 
+        paddingRight: '1.5rem', 
+        paddingTop: '1.25rem', 
+        paddingBottom: '1.25rem',
+        minHeight: '120px'
+      }}
+    >
+      <div className="flex items-start justify-between gap-3" style={{ marginBottom: '1rem' }}>
         <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider leading-tight flex-shrink-0">
           {label}
         </h4>
@@ -508,7 +781,10 @@ function StatCard({ label, value, sub, icon }: any) {
       </div>
       <div className="mt-auto">
         <div className="flex items-baseline gap-2 flex-wrap">
-          <span className="text-3xl font-bold text-slate-900 tracking-tight tabular-nums">
+          <span 
+            className="font-bold text-slate-900 tracking-tight tabular-nums"
+            style={{ fontSize: '1.875rem' }}
+          >
             {typeof value === 'number' ? value.toLocaleString() : value}
           </span>
           {sub && (
