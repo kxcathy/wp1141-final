@@ -5,8 +5,11 @@ export const metadata: Metadata = {
   title: 'Tab Organizer - Tame Your Tabs, Reclaim Your Memory',
   description: 'The ultimate drag-and-drop tab manager for power users. Organize, save, and share your tabs effortlessly.',
   icons: {
-    icon: '/icon.png',
-    shortcut: '/icon.png',
+    icon: [
+      { url: '/icon.svg', type: 'image/svg+xml' },
+      { url: '/icon.png', type: 'image/png' },
+    ],
+    shortcut: '/icon.svg',
     apple: '/icon.png',
   },
 };

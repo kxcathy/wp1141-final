@@ -419,27 +419,34 @@ export default function MonitorPage() {
       {/* 使用與極簡版相同的 padding 策略：Navbar 高度 (4rem) + 額外間距 (16px) */}
       <main
         className="flex-grow w-full"
-        style={{ paddingTop: 'calc(4rem + 16px)', paddingBottom: '3rem' }}
+        style={{ paddingTop: 'calc(4rem + 16px)', paddingBottom: '1rem' }}
       >
-        <div className="max-w-7xl mx-auto" style={{ paddingLeft: '2rem', paddingRight: '2rem' }}>
+        <div className="mx-auto" style={{ paddingLeft: '2rem', paddingRight: '2rem' }}>
           
-          {/* --- Header Section --- */}
-          <header className="flex flex-col lg:flex-row lg:items-end justify-between border-b border-slate-200" style={{ gap: '1.25rem', paddingBottom: '1.5rem', marginBottom: '1.75rem' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-              <div className="flex items-center" style={{ gap: '1rem' }}>
-                <h1 className="text-3xl font-bold text-slate-900 tracking-tight">Dashboard</h1>
-                <span 
-                  className="inline-flex items-center rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200"
-                  style={{ gap: '0.5rem', paddingLeft: '0.75rem', paddingRight: '0.75rem', paddingTop: '0.375rem', paddingBottom: '0.375rem' }}
-                >
-                  <span className="relative flex h-2 w-2">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                  </span>
-                  Live
+          {/* --- Header Section - Fixed --- */}
+          <header 
+            className="fixed z-40 flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-200 bg-[#f8fafc] flex-shrink-0" 
+            style={{ 
+              top: '4rem',
+              left: '2rem',
+              right: '2rem',
+              gap: '1rem', 
+              paddingTop: '1rem', 
+              paddingBottom: '1rem'
+            }}
+          >
+            <div className="flex items-center" style={{ gap: '1rem' }}>
+              <h1 className="text-3xl font-bold text-slate-900 tracking-tight">Dashboard</h1>
+              <span 
+                className="inline-flex items-center rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200"
+                style={{ gap: '0.5rem', paddingLeft: '0.75rem', paddingRight: '0.75rem', paddingTop: '0.375rem', paddingBottom: '0.375rem' }}
+              >
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
                 </span>
-              </div>
-              <p className="text-sm text-slate-500">Real-time usage statistics from extension & web</p>
+                Live
+              </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
@@ -468,15 +475,21 @@ export default function MonitorPage() {
             </div>
           </header>
 
+          {/* Spacer for fixed header */}
+          <div style={{ height: '4rem' }}></div>
+
           {error && (
-            <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 flex items-center gap-3" style={{ marginBottom: '1.75rem' }}>
+            <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 flex items-center gap-3 flex-shrink-0" style={{ marginBottom: '1rem' }}>
                <div className="w-2 h-2 rounded-full bg-red-500 flex-shrink-0" />
                <p>{error}</p>
               </div>
           )}
 
-          {/* --- Overview Cards (KPIs) --- */}
-          <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" style={{ marginBottom: '2rem' }}>
+          {/* --- First Screen Section: Overview Cards, Growth Trends Chart --- */}
+          <div className="flex flex-col" style={{ height: 'calc(100vh - 4rem - 16px - 5rem)' }}>
+            
+            {/* --- Overview Cards (KPIs) --- */}
+            <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 flex-shrink-0" style={{ marginBottom: '1rem' }}>
             {overview ? (
               <>
                 <StatCard 
@@ -495,23 +508,25 @@ export default function MonitorPage() {
                   label="Total Page Views" 
                   value={overview.totalPageViews} 
                   sub="All '/pages/[id]' views"
-                  icon={<Globe className="w-5 h-5 text-purple-600" />}
+                  icon={<Globe className="w-5 h-5 text-indigo-600" />}
                 />
                 <StatCard 
                   label="Total Lists" 
                   value={overview.totalLists} 
-                  icon={<List className="w-5 h-5 text-amber-600" />}
+                  sub="All created"
+                  icon={<List className="w-5 h-5 text-emerald-600" />}
                 />
                 <StatCard 
                   label="Published Lists" 
                   value={overview.totalPublishedLists} 
-                  icon={<Eye className="w-5 h-5 text-teal-600" />}
+                  sub="Shared publicly"
+                  icon={<Eye className="w-5 h-5 text-indigo-600" />}
                 />
                 <StatCard 
                   label="Est. Memory Saved" 
                   value={`${overview.estimatedMemorySavedGB.toFixed(2)} GB`}
-                  sub={`~ ${overview.estimatedMemorySavedMB.toLocaleString()} MB • assumes ~75 MB saved per tab`}
-                  icon={<HardDrive className="w-5 h-5 text-slate-600" />}
+                  sub={`Assumes ~75 MB saved per tab`}
+                  icon={<HardDrive className="w-5 h-5 text-emerald-600" />}
                 />
               </>
             ) : (
@@ -532,40 +547,38 @@ export default function MonitorPage() {
                   label="Total Page Views" 
                   value={loading ? "..." : "0"} 
                   sub="All '/pages/[id]' views"
-                  icon={<Globe className="w-5 h-5 text-purple-600" />}
+                  icon={<Globe className="w-5 h-5 text-indigo-600" />}
                 />
                 <StatCard 
                   label="Total Lists" 
                   value={loading ? "..." : "0"} 
-                  icon={<List className="w-5 h-5 text-amber-600" />}
+                  sub="All created"
+                  icon={<List className="w-5 h-5 text-emerald-600" />}
                 />
                 <StatCard 
                   label="Published Lists" 
                   value={loading ? "..." : "0"} 
-                  icon={<Eye className="w-5 h-5 text-teal-600" />}
+                  sub="Shared publicly"
+                  icon={<Eye className="w-5 h-5 text-indigo-600" />}
                 />
                 <StatCard 
                   label="Est. Memory Saved" 
                   value={loading ? "..." : "0.00 GB"}
-                  sub="~ 0 MB • assumes ~75 MB saved per tab"
-                  icon={<HardDrive className="w-5 h-5 text-slate-600" />}
+                  sub="Assumes ~75 MB saved per tab"
+                  icon={<HardDrive className="w-5 h-5 text-emerald-600" />}
                 />
               </>
             )}
           </section>
 
-          {/* --- Charts & Lists Grid --- */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
-            
-            {/* 1. Growth Trends Chart - 全寬 */}
+            {/* 1. Growth Trends Chart - 全寬，佔據剩餘空間 */}
             <section 
-              className="bg-white rounded-xl border border-slate-200 shadow-sm"
-              style={{ padding: '1.75rem' }}
+              className="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col flex-1 min-h-0"
+              style={{ padding: '1rem 1.75rem', marginBottom: '1rem' }}
             >
-              <div className="flex flex-wrap items-center justify-between gap-4" style={{ marginBottom: '1.75rem' }}>
+              <div className="flex flex-wrap items-center justify-between gap-4 flex-shrink-0" style={{ marginBottom: '1rem' }}>
                 <div>
                   <h3 className="text-lg font-bold text-slate-900">Growth Trends</h3>
-                  <p className="text-xs text-slate-500" style={{ marginTop: '0.375rem' }}>Cumulative installs vs. Web traffic</p>
                 </div>
                 
                 {/* Legend */}
@@ -598,7 +611,7 @@ export default function MonitorPage() {
                 </div>
               </div>
 
-              <div className="w-full h-[400px]">
+              <div className="w-full flex-1 min-h-0">
                 {trends.length > 0 ? (
                   <ResponsiveContainer width="100%" height="100%">
                     <AreaChart data={chartData}>
@@ -630,23 +643,28 @@ export default function MonitorPage() {
                 )}
               </div>
             </section>
+            
+          </div>
 
+          {/* --- Second Screen Section: Top Countries and Top Domains --- */}
+          <div className="flex flex-col" style={{ height: 'calc(100vh - 4rem - 16px - 5rem)', marginTop: '3rem' }}>
+            
             {/* 2. Top Countries and Top Domains - 各佔一半 */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 flex-1 min-h-0">
               
               {/* Geo Card */}
               <section 
                 className="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col"
-                style={{ padding: '1.75rem', minHeight: '670px', height: '670px' }}
+                style={{ padding: '1.75rem', height: '100%' }}
               >
-                <div className="flex items-center gap-2" style={{ marginBottom: '1.5rem' }}>
-                  <div className="p-2 bg-indigo-50 rounded-lg">
-                    <Globe className="w-5 h-5 text-indigo-600" />
-                  </div>
-                  <div>
+                <div className="flex items-center justify-between gap-2" style={{ marginBottom: '1.5rem' }}>
+                  <div className="flex items-center gap-2">
+                    <div className="p-2 rounded-lg">
+                      <Globe className="w-5 h-5 text-indigo-600" />
+                    </div>
                     <h3 className="text-base font-bold text-slate-900">Top Cities</h3>
-                    <p className="text-xs text-slate-500">User distribution by last active location</p>
                   </div>
+                  <p className="text-xs text-slate-500">User distribution by last active location</p>
                 </div>
                 
                 <div className="flex-1 overflow-y-auto pr-2 scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
@@ -698,16 +716,16 @@ export default function MonitorPage() {
               {/* Domains Card */}
               <section 
                 className="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col"
-                style={{ padding: '1.75rem', minHeight: '670px', height: '670px' }}
+                style={{ padding: '1.75rem', height: '100%' }}
               >
-                <div className="flex items-center gap-2" style={{ marginBottom: '1.5rem' }}>
-                  <div className="p-2 bg-emerald-50 rounded-lg">
-                    <List className="w-5 h-5 text-emerald-600" />
-                  </div>
-                  <div>
+                <div className="flex items-center justify-between gap-2" style={{ marginBottom: '1.5rem' }}>
+                  <div className="flex items-center gap-2">
+                    <div className="p-2 rounded-lg">
+                      <List className="w-5 h-5 text-emerald-600" />
+                    </div>
                     <h3 className="text-base font-bold text-slate-900">Top Domains</h3>
-                    <p className="text-xs text-slate-500">Most saved sites</p>
                   </div>
+                  <p className="text-xs text-slate-500">Most saved sites</p>
                 </div>
                 
                 <div className="flex-1 overflow-y-auto pr-2 scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
@@ -775,12 +793,12 @@ function StatCard({ label, value, sub, icon }: any) {
         <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider leading-tight flex-shrink-0">
           {label}
         </h4>
-        <div className="p-1.5 bg-slate-50 rounded border border-slate-100 flex-shrink-0">
+        <div className="p-1.5 rounded text-slate-500 flex-shrink-0">
           {icon}
         </div>
       </div>
       <div className="mt-auto">
-        <div className="flex items-baseline gap-2 flex-wrap">
+        <div className="flex items-baseline justify-between gap-2 flex-wrap">
           <span 
             className="font-bold text-slate-900 tracking-tight tabular-nums"
             style={{ fontSize: '1.875rem' }}
