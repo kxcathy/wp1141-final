@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Tab Organizer",
   "description": "Capture current window tabs into a quick list for review.",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'; font-src 'self';"
   },
