@@ -3599,7 +3599,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         // 寫入 Mapping 並儲存
         windowToListMapping.set(windowId, listId);
-        await saveWindowToListMapping(); // <--- 關鍵新增：持久化
+        await saveWindowToListMapping();
         
         // 立即執行 updateWindowCache
         updateWindowCache(windowId);
@@ -3770,14 +3770,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // 按照分頁在視窗中的順序排序
         const sortedTabs = [...tabs].sort((a, b) => (a.index || 0) - (b.index || 0));
 
-        // Organize tabs into groups
-        const groupsMap = new Map();
-        const ungroupedTabs = [];
+        // 按照視覺順序遍歷分頁，建立 items 陣列（最新結構）
+        const items = [];
         
-        // 記錄每個群組第一次出現的位置
-        const groupFirstAppearance = new Map();
-        let ungroupedCount = 0;
-
         sortedTabs.forEach((tab) => {
           if (!tab.url) return;
 
@@ -3785,44 +3780,51 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const tabData = {
             title: tab.title || '未命名分頁',
             url: normalizedUrl,
-            note: '',
             pinned: Boolean(tab.pinned),
+            note: '',
             favIconUrl: tab.favIconUrl || null // 添加 favicon URL
           };
 
           if (tab.groupId !== chrome.tabs.TAB_GROUP_ID_NONE && groupMap.has(tab.groupId)) {
+            const groupId = tab.groupId.toString();
             const groupInfo = groupMap.get(tab.groupId);
-            if (!groupsMap.has(tab.groupId)) {
-              groupsMap.set(tab.groupId, {
-        id: generateListId(),
-                chromeGroupId: tab.groupId,
+            
+            // 檢查是否已經創建了這個群組的 item
+            let groupItem = items.find(item => 
+              item.type === 'group' && item.chromeGroupId === groupId
+            );
+            
+            if (!groupItem) {
+              // 創建新的群組 item
+              groupItem = {
+                type: 'group',
+                id: generateListId(),
+                chromeGroupId: groupId,
                 name: groupInfo.name,
                 color: groupInfo.color,
-                tabs: [],
-        pinned: false,
-                _insertAfterUngroupedIndex: ungroupedCount
-              });
-              groupFirstAppearance.set(tab.groupId, ungroupedCount);
+                pinned: false,
+                tabs: []
+              };
+              items.push(groupItem);
             }
-            groupsMap.get(tab.groupId).tabs.push(tabData);
+            
+            groupItem.tabs.push(tabData);
           } else {
-            ungroupedTabs.push(tabData);
-            ungroupedCount++;
+            // 未分組分頁：創建 ungroup item
+            items.push({
+              type: 'ungroup',
+              id: generateListId(),
+              pinned: Boolean(tab.pinned),
+              tabs: [tabData]
+            });
           }
         });
-
-        // 轉換為陣列並設置 _insertAfterUngroupedIndex
-        const groups = Array.from(groupsMap.values()).map((group) => ({
-          ...group,
-          _insertAfterUngroupedIndex: groupFirstAppearance.get(group.chromeGroupId)
-        }));
 
         // 用新的分頁資料覆蓋該清單（保留原 ID、名稱、createdAt、sharedInfo 等屬性）
         const originalList = lists[listIndex];
         lists[listIndex] = {
           ...originalList,
-          groups,
-          ungroupedTabs
+          items: items
         };
 
         await saveState();

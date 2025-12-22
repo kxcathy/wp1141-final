@@ -8955,8 +8955,6 @@ async function handleMergeLists(sourceListId, targetListId, mergeDirection) {
 }
 
 async function openListByMode(list, mode) {
-  console.log('=== openListByMode called ===');
-  
   // 使用 buildVisualOrder 來取得正確的視覺順序
   const visualOrder = buildVisualOrder(list);
   const allUrls = [];
@@ -10505,100 +10503,126 @@ async function checkAndHandleParentList() {
 }
 
 /**
- * 顯示覆蓋父清單的確認對話框
+ * 顯示覆蓋父清單的確認對話框（使用 toast 樣式）
  * @param {string} parentListName - 父清單名稱
  * @param {string} parentListId - 父清單 ID
  * @returns {Promise<boolean>} - true = 覆蓋, false = 不覆蓋
  */
 function showOverwriteParentListDialog(parentListName, parentListId) {
   return new Promise((resolve) => {
-    // 找到 captureButton 的父元素作為容器
-    const container = captureButton?.parentElement || document.body;
+    if (!toastContainer) {
+      resolve(false);
+      return;
+    }
+
+    // 創建 toast 元素
+    const toast = document.createElement('div');
+    toast.className = 'toast toast--info';
     
-    // 創建帶有 HTML 的提示訊息
-    const promptElement = document.createElement('p');
-    promptElement.style.margin = '0 0 8px 0';
+    // 創建內容容器
+    const contentWrapper = document.createElement('div');
+    contentWrapper.style.display = 'flex';
+    contentWrapper.style.flexDirection = 'column';
+    contentWrapper.style.gap = '12px';
+    contentWrapper.style.width = '100%';
     
-    const textNode = document.createTextNode('是否要覆蓋父清單：');
-    promptElement.appendChild(textNode);
+    // 創建訊息內容（支持 HTML）
+    const content = document.createElement('div');
+    content.className = 'toast-content';
+    content.style.display = 'flex';
+    content.style.alignItems = 'center';
+    content.style.gap = '4px';
+    content.style.flexWrap = 'wrap';
+    
+    const textNode1 = document.createTextNode('是否要覆蓋父清單：');
+    content.appendChild(textNode1);
     
     // 創建超連結樣式的父清單名稱
     const parentListLink = document.createElement('a');
     parentListLink.href = '#';
     parentListLink.className = 'parent-list-link';
     parentListLink.textContent = parentListName;
-    parentListLink.style.color = '#2563eb';
+    parentListLink.style.color = '#fff';
     parentListLink.style.textDecoration = 'underline';
     parentListLink.style.cursor = 'pointer';
+    parentListLink.style.fontWeight = '600';
     parentListLink.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
       showParentListViewModal(parentListId);
     });
     
-    promptElement.appendChild(parentListLink);
-    promptElement.appendChild(document.createTextNode('？'));
+    content.appendChild(parentListLink);
+    content.appendChild(document.createTextNode('？'));
+    contentWrapper.appendChild(content);
     
-    // 移除現有的確認對話框
-    const existing = container.querySelector('.delete-confirmation');
-    if (existing) {
-      existing.remove();
-    }
-
-    const confirmation = document.createElement('div');
-    confirmation.className = 'delete-confirmation overwrite-parent-list-confirmation';
-
-    // 計算 captureButton 的位置，讓彈出視窗對齊按鈕
-    if (captureButton) {
-      const buttonRect = captureButton.getBoundingClientRect();
-      const containerRect = container.getBoundingClientRect();
-      
-      // 計算相對於容器的位置
-      const relativeTop = buttonRect.top - containerRect.top + buttonRect.height + 8; // 按鈕下方 8px
-      const relativeRight = containerRect.right - buttonRect.right; // 與按鈕右邊對齊
-      
-      confirmation.style.top = `${relativeTop}px`;
-      confirmation.style.right = `${relativeRight}px`;
-      confirmation.style.position = 'absolute';
-    }
-
-    const actions = document.createElement('div');
-    actions.className = 'delete-confirmation-actions';
-
-    const yesBtn = document.createElement('button');
-    yesBtn.type = 'button';
-    yesBtn.className = 'confirm-delete-button';
-    yesBtn.textContent = '是';
-
-    const noBtn = document.createElement('button');
-    noBtn.type = 'button';
-    noBtn.className = 'cancel-delete-button';
-    noBtn.textContent = '否';
-
-    yesBtn.addEventListener('click', () => {
-      confirmation.remove();
-      resolve(true);
-    });
-
-    noBtn.addEventListener('click', () => {
-      confirmation.remove();
+    // 創建按鈕容器
+    const buttonContainer = document.createElement('div');
+    buttonContainer.style.display = 'flex';
+    buttonContainer.style.gap = '8px';
+    buttonContainer.style.justifyContent = 'flex-end';
+    
+    // 創建取消按鈕
+    const cancelBtn = document.createElement('button');
+    cancelBtn.textContent = '否';
+    cancelBtn.style.padding = '6px 12px';
+    cancelBtn.style.border = 'none';
+    cancelBtn.style.borderRadius = '4px';
+    cancelBtn.style.background = 'rgba(255, 255, 255, 0.2)';
+    cancelBtn.style.color = '#fff';
+    cancelBtn.style.cursor = 'pointer';
+    cancelBtn.style.fontSize = '0.9rem';
+    cancelBtn.style.fontWeight = '600';
+    cancelBtn.addEventListener('click', () => {
+      removeToast(toast);
       resolve(false);
     });
-
-    actions.appendChild(yesBtn);
-    actions.appendChild(noBtn);
-    confirmation.appendChild(promptElement);
-    confirmation.appendChild(actions);
+    cancelBtn.addEventListener('mouseenter', () => {
+      cancelBtn.style.background = 'rgba(255, 255, 255, 0.3)';
+    });
+    cancelBtn.addEventListener('mouseleave', () => {
+      cancelBtn.style.background = 'rgba(255, 255, 255, 0.2)';
+    });
     
-    // 確保容器有相對定位
-    if (container !== document.body) {
-      const containerStyle = window.getComputedStyle(container);
-      if (containerStyle.position === 'static') {
-        container.style.position = 'relative';
-      }
+    // 創建確認按鈕
+    const confirmBtn = document.createElement('button');
+    confirmBtn.textContent = '是';
+    confirmBtn.style.padding = '6px 12px';
+    confirmBtn.style.border = 'none';
+    confirmBtn.style.borderRadius = '4px';
+    confirmBtn.style.background = '#fff';
+    confirmBtn.style.color = '#ef4444';
+    confirmBtn.style.cursor = 'pointer';
+    confirmBtn.style.fontSize = '0.9rem';
+    confirmBtn.style.fontWeight = '600';
+    confirmBtn.addEventListener('click', async () => {
+      removeToast(toast);
+      resolve(true);
+    });
+    confirmBtn.addEventListener('mouseenter', () => {
+      confirmBtn.style.background = '#fee2e2';
+    });
+    confirmBtn.addEventListener('mouseleave', () => {
+      confirmBtn.style.background = '#fff';
+    });
+    
+    buttonContainer.appendChild(cancelBtn);
+    buttonContainer.appendChild(confirmBtn);
+    contentWrapper.appendChild(buttonContainer);
+    
+    toast.appendChild(contentWrapper);
+    
+    // 添加到容器最前面
+    if (toastContainer.firstChild) {
+      toastContainer.insertBefore(toast, toastContainer.firstChild);
+    } else {
+      toastContainer.appendChild(toast);
     }
     
-    container.appendChild(confirmation);
+    // 觸發進入動畫
+    requestAnimationFrame(() => {
+      toast.style.opacity = '1';
+    });
   });
 }
 
@@ -11000,6 +11024,12 @@ function renderTabReadOnly(listId, groupId, tab, tabIndex, isLastTab, groupIndex
     }
   }
 
+  // 添加 flex spacer 將複製按鈕推到最右側
+  const spacer = document.createElement('div');
+  spacer.style.flex = '1';
+  spacer.style.minWidth = '0';
+  titleRow.appendChild(spacer);
+
   // 複製按鈕（保留，因為這是查看功能）
   const copyButton = document.createElement('button');
   copyButton.className = 'copy-button';
@@ -11060,22 +11090,29 @@ async function overwriteParentList(listId) {
   try {
     // 不顯示 loading toast，等待成功或失敗訊息
     
-    // 取得當前視窗 ID
-    const currentWindow = await new Promise((resolve, reject) => {
-      chrome.windows.getCurrent({ populate: false }, (win) => {
-        const err = chrome.runtime.lastError;
-        if (err || !win) {
-          reject(err || new Error('無法取得當前視窗'));
-          return;
-        }
-        resolve(win);
-      });
-    });
+    // [修正] 在 Popup 中，windows.getCurrent 可能會怪怪的
+    // 改用查詢 active tab 的 windowId，這通常是最準確的「使用者當前看到的視窗」
+    let windowId = null;
+    try {
+      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tabs && tabs.length > 0) {
+        windowId = tabs[0].windowId;
+      } else {
+        const win = await chrome.windows.getCurrent({ populate: false });
+        windowId = win?.id;
+      }
+    } catch (e) {
+      throw new Error('無法取得當前視窗');
+    }
+
+    if (!windowId) {
+      throw new Error('無法取得當前視窗 ID');
+    }
 
     // 發送訊息覆蓋父清單
     const response = await chrome.runtime.sendMessage({
       type: 'update-parent-list',
-      windowId: currentWindow.id,
+      windowId: windowId,
       listId
     });
 
