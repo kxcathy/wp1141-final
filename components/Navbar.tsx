@@ -33,7 +33,8 @@ export default function Navbar() {
               />
             </svg>
             <div className="text-2xl font-bold tracking-tight bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
-              Tab Organizer
+              <span className="inline sm:hidden">Tab Org</span>
+              <span className="hidden sm:inline">Tab Organizer</span>
             </div>
           </div>
         </div>
@@ -51,14 +52,15 @@ export default function Navbar() {
             Home
           </Link>
           <Link
-            href="/monitor"
+            href="/dashboard"
             className={`text-md transition-all duration-200 px-3 py-2 rounded-md ${
-              pathname === '/monitor'
+              pathname === '/dashboard'
                 ? '!text-[#1d4ed8] font-bold'
                 : 'text-slate-600 font-medium'
             }`}
           >
-            Dashboard
+            <span className="inline sm:hidden">Dash</span>
+            <span className="hidden sm:inline">Dashboard</span>
           </Link>
           <Link
             href="/pages"
@@ -68,7 +70,8 @@ export default function Navbar() {
                 : 'text-slate-600 font-medium'
             }`}
           >
-            List Search
+            <span className="inline sm:hidden">Search</span>
+            <span className="hidden sm:inline">List Search</span>
           </Link>
         </div>
       </div>
