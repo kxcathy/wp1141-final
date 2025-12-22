@@ -413,7 +413,7 @@ export default function MonitorPage() {
 // );
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#f8fafc]">
+    <div className="min-h-screen flex flex-col bg-white">
       <Navbar />
       
       {/* 使用與極簡版相同的 padding 策略：Navbar 高度 (4rem) + 額外間距 (16px) */}
@@ -425,7 +425,7 @@ export default function MonitorPage() {
           
           {/* --- Header Section - Fixed --- */}
           <header 
-            className="fixed z-40 flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-200 bg-[#f8fafc] flex-shrink-0" 
+            className="fixed z-40 flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-200 bg-white flex-shrink-0" 
             style={{ 
               top: '4rem',
               left: '2rem',
