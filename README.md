@@ -17,7 +17,7 @@
 
 Tab Organizer 是一個 Chrome 瀏覽器擴充功能，幫助使用者有效管理與組織瀏覽器分頁。透過直覺的操作介面，使用者可以快速收藏、組織、分享分頁清單，並完整保留 Chrome 分頁群組的結構與樣式。
 
-Demo 影片連結：https://youtu.be/LmFar6-MPcc
+Demo 影片連結：[Youtube 影片](https://youtu.be/LmFar6-MPcc)
 
 Deployed 連結：[App 主頁](https://wp1141-final.vercel.app) | [Extension 安裝](https://chromewebstore.google.com/detail/tab-organizer/eoepdfbcbbpbolmllkakjephaknonnkj?utm_source=item-share-cb)
 
